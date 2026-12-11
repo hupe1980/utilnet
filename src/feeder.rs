@@ -42,7 +42,7 @@ impl Network {
     /// Every feeder, by id.
     ///
     /// ```
-    /// use utilnet::{Coord, Element, Network, Reach, Role};
+    /// use utilnet::{Coord, Element, Network, Role};
     ///
     /// let mut net = Network::new();
     /// net.add(Element::point("S", Role::Source, "station", Coord::new(0.0, 0.0)))?;
@@ -50,7 +50,6 @@ impl Network {
     /// net.add(Element::line("C2", "cable", vec![Coord::new(0.0, 0.0), Coord::new(50.0, 0.0)]))?;
     /// net.add(Element::point("H1", Role::Consumer, "house", Coord::new(0.0, 50.0)))?;
     /// net.add(Element::point("H2", Role::Consumer, "house", Coord::new(50.0, 0.0)))?;
-    /// net.connect(&Reach::new());
     ///
     /// let feeders = net.feeders();
     /// assert_eq!(feeders.len(), 2);

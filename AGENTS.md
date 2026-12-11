@@ -5,14 +5,14 @@ A network model for utilities in any sector. One crate, no required dependency.
 | Path | What |
 |---|---|
 | `src/lib.rs` | elements, roles, shapes, connections, placement, errors |
-| `src/connect.rs` | inferring connections at line ends; `Reach`, `Basis`, `Evidence` |
+| `src/connect.rs` | inference from the drawing (line ends, sites, points on lines), cached per state; `Reach`, `Basis`, `Evidence` |
 | `src/index.rs` | what tracing, checks and feeders read: ranks, parts, groups, dominator tree; built once per state |
 | `src/trace.rs` | sources, paths, consumers behind |
 | `src/check.rs` | questions and the checks, worked out once per state |
 | `src/answer.rs` | answers: accept, separate, set open |
 | `src/feeder.rs` | feeders between sources and open points |
 | `src/geom.rs` | distances and the grid |
-| `tests/` | invented networks: one per behaviour (`network`, `feeders`, `answers`), any order (`order`), hostile input (`hostile`) |
+| `tests/` | invented networks: one per behaviour (`network`, `feeders`, `answers`), every change seen at once (`state`), any order (`order`), hostile input (`hostile`) |
 | `examples/` | `check` (a small street, its questions and feeders), `street` (a large network, timed) |
 | `site/` | the guide (Zola); its Rust blocks and the README's run as doctests |
 

@@ -27,8 +27,8 @@ title_long = "utilnet: utility network topology from GIS data, in Rust"
 msrv = "1.85"
 # The crate version and the date the documentation was last reviewed against the crate: both appear in the
 # structured data. Update them with each release.
-version = "0.2.0"
-reviewed = "2026-12-11"
+version = "0.3.0"
+reviewed = "2026-12-12"
 repository = "https://github.com/hupe1980/utilnet"
 crate_name = "utilnet"
 crates_io = "https://crates.io/crates/utilnet"

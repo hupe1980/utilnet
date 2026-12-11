@@ -1,9 +1,9 @@
 //! An invented street per 100 m: a cable along it, a cabinet at each end, a house connection every 10 m. In every
 //! other street the last house is drawn half a metre beyond its service cable, as exports do.
 //!
-//! `cargo run --release --example street -- 22000` builds 22,000 streets (484,001 elements), connects and checks them,
-//! accepts every question as a reviewer replaying saved answers would, splits them into feeders, asks for the houses
-//! behind every element, and prints the time each step takes.
+//! `cargo run --release --example street -- 22000` builds 22,000 streets (484,001 elements), infers their connections
+//! and checks them, accepts every question as a reviewer replaying saved answers would, splits them into feeders, asks
+//! for the houses behind every element, and prints the time each step takes.
 
 use std::time::Instant;
 
@@ -52,7 +52,9 @@ fn main() -> Result<(), utilnet::Error> {
     let built = start.elapsed();
 
     let start = Instant::now();
-    net.connect(&Reach::new().object("cabinet", 1.0).lines(0.5));
+    // Inference runs on the first read after a change.
+    net.set_reach(Reach::new().object("cabinet", 1.0).lines(0.5));
+    let connections = net.connections().len();
     let connected = start.elapsed();
 
     let start = Instant::now();
@@ -81,7 +83,7 @@ fn main() -> Result<(), utilnet::Error> {
     }
     let traced = start.elapsed();
 
-    println!("{} elements, {} connections", net.elements().count(), net.connections().len());
+    println!("{} elements, {connections} connections", net.elements().count());
     println!(
         "built in {built:?}, connected in {connected:?}, checked in {checked:?} ({} questions)",
         questions.len()

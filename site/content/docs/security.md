@@ -13,6 +13,8 @@ time and memory out of proportion to the input is a bug.
 | Threat | Answer |
 |---|---|
 | A wrong join that looks right | no guesses: several candidates or none is a question; a crossing is not a joint |
+| An answer that does not show yet | inference follows every change; nothing has to be run again |
+| Stacked duplicates joined silently as a site | sites are off unless set; more than eight points at one end stay a question |
 | An inference replacing what the data state | recorded connections are never replaced |
 | Answers that change with the order of the data | every answer is ordered by id; the strongest evidence of a pair wins; shuffled inputs are tested |
 | Question ids that drift between imports | ids are built from your ids alone; part ids from the smallest id |
@@ -23,6 +25,8 @@ time and memory out of proportion to the input is a bug.
 | One long line exhausting memory | the grid adapts its cell; a line across the whole plane is tested |
 | Stacked duplicate points or crowded ends | at most eight candidates per question; more than eight meeting ends is a question, not a joint |
 | NaN, infinite or huge coordinates and reaches | coordinates beyond 100,000 km or not finite are refused; reach is clamped, NaN is zero |
+| Huge weights overflowing a count | every sum of weights is 64-bit and saturating, also on 32-bit WebAssembly |
+| A line of a million vertices near many points | searches measure only the segments in nearby cells |
 | Quadratic tracing | one index per state of the network, a dominator tree; `count_behind` in constant time |
 | Ids that rewrite a terminal or forge a log line | control characters are escaped in every message |
 | Real network data in the repository | tests use invented networks only |

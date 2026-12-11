@@ -55,9 +55,10 @@ pub struct Question {
     pub elements: Vec<String>,
     /// Where, if it is about one place.
     pub at: Option<Coord>,
-    /// How many consumers it leaves in doubt: those in parts that no source or several sources feed, or those behind
-    /// the elements that state another feeder. Answer the questions with the most first.
-    pub consumers: usize,
+    /// How many consumers it leaves in doubt, each counted by its [weight](crate::Element::weight): those in parts that
+    /// no source or several sources feed, or those behind the elements that state another feeder. Answer the questions
+    /// with the most first.
+    pub consumers: u64,
 }
 
 impl fmt::Display for Question {
@@ -108,7 +109,7 @@ pub(crate) struct Asked {
 impl Network {
     /// Everything the data leave open and no answer has settled, most consumers in doubt first, then by id.
     ///
-    /// - the line ends [`connect`](Network::connect) could not settle,
+    /// - the line ends inference could not settle ([`set_reach`](Network::set_reach)),
     /// - parts without a source, and parts with several sources and no open point between them (an open point
     ///   separates parts),
     /// - recorded lengths shorter than the distance between a line's ends,
@@ -141,8 +142,7 @@ impl Network {
                     q.consumers = parts
                         .iter()
                         .filter(|p| !meshed.contains(p))
-                        .map(|&p| ix.part_consumers[p] as usize)
-                        .sum();
+                        .fold(0u64, |sum, &p| sum.saturating_add(ix.part_consumers[p]));
                 }
                 q
             })
@@ -161,7 +161,7 @@ impl Network {
         let ix = self.index();
         let e = &self.elements;
         let name = |i: usize| e[i].id.clone();
-        let mut out = self.questions.clone();
+        let mut out = self.inference().questions.clone();
 
         // Parts.
         let mut parts = members(&ix.part);

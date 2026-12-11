@@ -35,11 +35,12 @@ impl Network {
         Ok(out.into_iter().map(|k| self.elements[k].id.as_str()).collect())
     }
 
-    /// How many consumers lose every source without this element: the length of
+    /// How many consumers lose every source without this element, each counted by its
+    /// [weight](crate::Element::weight): with no weights set, the length of
     /// [`consumers_behind`](Network::consumers_behind), without listing them.
     ///
     /// Counted once for the whole network: constant time per element after the first question.
-    pub fn count_behind(&self, id: &str) -> Result<usize, Error> {
+    pub fn count_behind(&self, id: &str) -> Result<u64, Error> {
         let i = self.index_of(id)?;
         Ok(self.index().behind_count(i))
     }

@@ -1,4 +1,5 @@
-//! A small invented street: connect it, list the questions in order, answer them, hand the complete feeders on.
+//! A small invented street: infer its connections, list the questions in order, answer them, hand the complete
+//! feeders on.
 //!
 //! ```sh
 //! cargo run --example check
@@ -23,27 +24,29 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::point("K2", Role::Device, "cabinet", at(300.0, 0.0)).with_feeder("E"))?;
     net.add(Element::line("C4", "cable", vec![at(300.0, 0.0), at(399.0, 0.0)]).with_feeder("E"))?;
 
-    // Houses on short service cables. One is stated on the wrong feeder; one service ends in the open.
-    for (i, x, y, label) in [(1, 100.0, 10.0, "W"), (2, 300.0, 20.0, "W"), (3, 300.0, -20.0, "E")] {
+    // Houses on short service cables; H3 is a block of six flats. One service is stated on the wrong feeder; one
+    // ends in the open.
+    for (i, x, y, label, flats) in
+        [(1, 100.0, 10.0, "W", 1), (2, 300.0, 20.0, "W", 1), (3, 300.0, -20.0, "E", 6)]
+    {
         net.add(Element::line(format!("L{i}"), "service", vec![at(x, 0.0), at(x, y)]).with_feeder(label))?;
-        net.add(Element::point(format!("H{i}"), Role::Consumer, "house", at(x, y)))?;
+        net.add(Element::point(format!("H{i}"), Role::Consumer, "house", at(x, y)).with_weight(flats))?;
     }
     net.add(Element::line("L4", "service", vec![at(150.0, 0.0), at(150.0, 15.0)]))?;
     net.add(Element::point("H4", Role::Consumer, "house", at(150.0, 15.0)))?;
 
-    let reach = Reach::new().object("station", 2.0);
-    net.connect(&reach);
+    // A cable stops within 2 m of a station; everything else joins by touch.
+    net.set_reach(Reach::new().object("station", 2.0));
 
-    println!("Questions, the most consumers in doubt first:");
+    println!("Questions, the most end users in doubt first:");
     for question in net.check() {
-        println!("  {:>2} consumer(s)  {question}", question.consumers);
+        println!("  {:>2} end user(s)  {question}", question.consumers);
     }
 
     // A reviewer answers: L4 tees into C2, which the drawing shows but the data do not state, and L2's feeder
-    // label is a wrong record, to be fixed at the source. Connect again after linking, so that the line ends are
-    // decided anew. Saved, these answers are replayed after the next import in the same order.
-    net.link("L4", "C2")?;
-    net.connect(&reach);
+    // label is a wrong record, to be fixed at the source. Every answer shows at once. Saved, they are replayed
+    // after the next import.
+    net.link_by("L4", "C2", "answer:ana")?;
     net.accept("mixed-feeders:C3")?;
     println!(
         "\nAnswered: linked L4 to C2, accepted {:?}; {} question(s) left.",
@@ -65,6 +68,6 @@ fn main() -> Result<(), utilnet::Error> {
     }
 
     println!("\nH3 hangs on {:?} by {:?}", net.sources_of("H3")?, net.path_to_source("H3")?);
-    println!("Without K2, {} consumer(s) lose supply.", net.count_behind("K2")?);
+    println!("Without K2, {} end user(s) lose supply.", net.count_behind("K2")?);
     Ok(())
 }

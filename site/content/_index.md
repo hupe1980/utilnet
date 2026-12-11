@@ -8,7 +8,7 @@ label = "guesses: several candidates or none is a question with a stable id"
 
 [[extra.stats]]
 value = "480,000"
-label = "elements connected in under a second on a laptop"
+label = "elements connected and checked in under a second on a laptop"
 
 [[extra.stats]]
 value = "1"
@@ -36,11 +36,23 @@ a = "Nothing is joined at that end. It becomes a several-candidates question suc
 
 [[extra.faq]]
 q = "Which question should I answer first?"
-a = "The first one check() returns. Questions are sorted by the number of consumers they leave in doubt, most first, then by id."
+a = "The first one check() returns. Questions are sorted by the end users they leave in doubt, most first, then by id. A consumer counts by its weight, so a house connection with six flats counts six."
 
 [[extra.faq]]
 q = "How do I answer a question so that it does not come back?"
-a = "Link what is joined, separate what is not, set the normally open switch open, or accept the question as it is, like an exception in a geodatabase topology. Answers refer to ids from your data: save accepted() and separations(), and replay them after the next import."
+a = "Link what is joined, separate what is not, set the normally open switch open, or accept the question as it is, like an exception in a geodatabase topology. The next check reflects the answer at once. Answers refer to ids from your data: save them and replay them after the next import."
+
+[[extra.faq]]
+q = "My export draws PoP and OLT, or a transformer and its switchgear, at one point. What happens?"
+a = "By default a cable ending there is a several-candidates question, because points stacked by mistake look the same. Switch on sites with Reach::sites(): the cable joins each point of the site, and tracing passes through it."
+
+[[extra.faq]]
+q = "Cables are drawn through joints instead of ending there. Can utilnet join them?"
+a = "Yes. Reach::through(\"joint\") joins every joint lying on a line to that line, with the evidence OnLine. The line is not cut, so it keeps your id."
+
+[[extra.faq]]
+q = "Can I see who recorded a connection?"
+a = "Yes. link_by(a, b, \"answer:ana\") records it with who or what stated it, and connections() returns it with the basis Recorded { by }."
 
 [[extra.faq]]
 q = "What is a feeder here?"
@@ -56,7 +68,7 @@ a = "The ArcGIS Utility Network is a GIS platform with editing, versions and ser
 
 [[extra.faq]]
 q = "How large a network can it handle?"
-a = "About 480,000 elements connect in about half a second on a laptop, and the consumers behind every element are counted in a twentieth of a second. One line across the whole coordinate range, thousands of stacked points or a NaN reach cost no more than their size."
+a = "484,001 elements are connected and checked in about 0.7 seconds on a laptop, and the end users behind every element are counted in a twentieth of a second. One line across the whole coordinate range, a line of a million vertices, thousands of stacked points or a NaN reach cost no more than their size."
 
 [[extra.faq]]
 q = "Does it run in the browser?"

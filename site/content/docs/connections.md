@@ -1,14 +1,15 @@
 +++
 title = "Connections and evidence"
-description = "How utilnet joins line ends: recorded, touch, near an object, near a line. The basis of every connection, and why there is no single tolerance."
+description = "How utilnet infers connectivity from GIS drawings: recorded, touch, sites, points on a line, near an object, near a line. The basis of every connection, and why there is no single tolerance."
 weight = 20
 
 [extra]
-search_title = "Connections and evidence: line ends, reach per kind, no single tolerance"
+search_title = "Connections and evidence: line ends, sites, joints, reach per kind, no single tolerance"
 +++
 
-GIS exports seldom say what is joined to what. A cable is drawn ending at a cabinet, near a station's wall, or on top
-of another cable's end. utilnet joins what the drawing shows and records, for every connection, how it is known.
+GIS exports seldom say what is joined to what. A cable is drawn ending at a cabinet, near a station's wall, on top of
+another cable's end, or through a joint. utilnet joins what the drawing shows and records, for every connection, how it
+is known. Inferred connections follow every change at once: there is no step to run again.
 
 ## The basis of a connection
 
@@ -17,11 +18,13 @@ use utilnet::{Basis, Evidence};
 
 fn describe(basis: &Basis) -> String {
     match basis {
-        Basis::Recorded => "your data state it".into(),
+        Basis::Recorded { by: None } => "your data state it".into(),
+        Basis::Recorded { by: Some(who) } => format!("recorded by {who}"),
         Basis::Inferred(Evidence::Touch) => "within 1 mm".into(),
+        Basis::Inferred(Evidence::OnLine) => "a point the line is drawn through".into(),
         Basis::Inferred(Evidence::NearObject { metres }) => format!("{metres} m from exactly one object"),
         Basis::Inferred(Evidence::NearLine { metres }) => format!("{metres} m from exactly one other line"),
-        _ => "evidence added in a later version".into(),
+        _ => "another basis".into(),
     }
 }
 ```
@@ -34,18 +37,20 @@ Each end of each line takes the strongest evidence it finds, in this order:
 
 1. **Recorded.** A connection from `link` at this end: the end is left alone. A line recorded as teed into the middle of
    another covers neither of that line's ends.
-2. **Touch.** Exactly one point within 1 mm (`TOUCH`). If no point, the ends of other lines within 1 mm, as a joint.
+2. **Touch.** Exactly one point within 1 mm (`TOUCH`), or every point of a [site](#sites). If no point, the ends of
+   other lines within 1 mm, as a joint.
 3. **Near an object.** Exactly one object of a kind with a reach, within that reach.
 4. **Near a line.** Exactly one other line within `Reach::lines`, if you set it.
 5. **Otherwise a question:** several candidates, or none.
 
-A pair you [separate](@/docs/answers.md#separate) is no candidate at any step.
+Then every point of a kind lines [pass through](#lines-drawn-through-a-point) joins each line it lies on. A pair you
+[separate](@/docs/answers.md#separate) is no candidate anywhere.
 
 Two lines that cross are not joined. Two cables in one trench lie side by side and are not joined either:
 [placement](#place-is-not-connection) is separate.
 
-When two ends give the same pair different evidence, the strongest wins: recorded, touch, near an object, near a line,
-then the shorter distance. The order the data arrive in does not matter.
+When two ends give the same pair different evidence, the strongest wins: recorded, touch, on the line, near an object,
+near a line, then the shorter distance. The order the data arrive in does not matter.
 
 ## Reach, per kind
 
@@ -55,8 +60,13 @@ use utilnet::Reach;
 let reach = Reach::new()
     .object("station", 2.0)   // a cable stops at the wall
     .object("cabinet", 0.5)
-    .lines(0.2);              // off unless set
+    .lines(0.2)               // off unless set
+    .through("joint")         // off unless set
+    .sites();                 // off unless set
 ```
+
+Set it with `net.set_reach(reach)`, before or after adding elements; every later answer follows it. A new network
+joins by touch only.
 
 There is no default and no single tolerance. One large enough for a station's wall joins the wrong house; one small
 enough for a house misses the station. A kind without a reach is joined by touch only. Keep reaches to metres: the
@@ -67,11 +77,42 @@ larger the reach, the more candidates each end has to measure.
 | Drawing | Result |
 |---|---|
 | An end within reach of two cabinets | `several-candidates:C1:end`, listing both, nearest first |
-| An end on two stacked points (an export's duplicate) | `several-candidates`, nothing joined |
+| An end on two stacked points (an export's duplicate) | `several-candidates`, nothing joined; with sites, both joined |
 | More than eight line ends meeting at one spot, no device | `several-candidates`: no joint is built with ten cables and nothing drawn |
 | An end that reaches nothing | `loose-end:C1:start` |
 
 A question lists at most eight candidates (`CANDIDATES`). See [Questions](@/docs/questions.md).
+
+## Sites
+
+Some exports draw each piece of equipment at one place as its own point: PoP and OLT, house transfer point and
+splitter, transformer and switchgear. With `Reach::sites()`, a line end touching several points joins each of them,
+up to eight. Which of them the cable enters is left open: tracing passes through the site, and none of its points
+alone carries what lies behind it. Without sites, the same drawing is a `several-candidates` question, which is what
+you want for points stacked by mistake.
+
+## Lines drawn through a point
+
+Cables are often drawn through a joint closure or a cabinet instead of ending there. With `Reach::through("joint")`, a
+joint lying on a line, away from its ends, joins the line (`Evidence::OnLine`). The line is not cut: it stays one
+element with your id. A line drawn through an open switch is therefore not separated by it; draw such lines ending at
+the switch. A part fed from both sides that way is a `several-sources` question.
+
+```rust
+use utilnet::{Coord, Element, Network, Reach, Role};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    net.add(Element::point("S", Role::Source, "station", Coord::new(0.0, 0.0)))?;
+    net.add(Element::line("M", "cable", vec![Coord::new(0.0, 0.0), Coord::new(100.0, 0.0)]))?;
+    net.add(Element::point("J", Role::Device, "joint", Coord::new(40.0, 0.0)))?;
+    net.add(Element::line("B", "cable", vec![Coord::new(40.0, 0.0), Coord::new(40.0, 20.0)]))?;
+    net.add(Element::point("H", Role::Consumer, "house", Coord::new(40.0, 20.0)))?;
+    net.set_reach(Reach::new().through("joint"));
+    assert_eq!(net.path_to_source("H")?, Some(vec!["H", "B", "J", "M", "S"]));
+    Ok(())
+}
+```
 
 ## Recorded connections
 
@@ -83,12 +124,13 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::point("K1", Role::Device, "cabinet", Coord::new(0.0, 0.0)))?;
     net.add(Element::line("C1", "cable", vec![Coord::new(5.0, 0.0), Coord::new(50.0, 0.0)]))?;
     net.link("C1", "K1")?;
+    net.link_by("C1", "K1", "answer:ana")?; // who recorded it; the later link wins
     Ok(())
 }
 ```
 
-A recorded connection is never replaced. `connect` can be called again with another reach: inferred connections are
-redone, recorded ones stay.
+A recorded connection is never replaced by an inference, whatever the reach. A recorded partner at a line's end
+settles that end: nothing else is inferred there.
 
 ## Place is not connection
 

@@ -15,6 +15,8 @@ struct Case {
     /// Pairs answered as not joined, and questions accepted.
     apart: Vec<(&'static str, &'static str)>,
     accept: Vec<&'static str>,
+    /// Links with who recorded them.
+    by: Vec<(&'static str, &'static str, &'static str)>,
 }
 
 fn cases() -> Vec<Case> {
@@ -43,6 +45,7 @@ fn cases() -> Vec<Case> {
             reach: reach(),
             apart: vec![],
             accept: vec![],
+            by: vec![],
         },
         Case {
             elements: feeder(false),
@@ -51,6 +54,7 @@ fn cases() -> Vec<Case> {
             reach: reach(),
             apart: vec![],
             accept: vec![],
+            by: vec![],
         },
         Case {
             elements: feeder(true),
@@ -59,6 +63,7 @@ fn cases() -> Vec<Case> {
             reach: Reach::new(),
             apart: vec![],
             accept: vec![],
+            by: vec![],
         },
         Case {
             elements: vec![
@@ -76,6 +81,7 @@ fn cases() -> Vec<Case> {
             reach: Reach::new(),
             apart: vec![],
             accept: vec![],
+            by: vec![],
         },
         // Ids with separators, rings, equally near sources, and a crossing.
         Case {
@@ -95,6 +101,7 @@ fn cases() -> Vec<Case> {
             reach: Reach::new().lines(0.5),
             apart: vec![],
             accept: vec![],
+            by: vec![],
         },
         // Answered: one cabinet ruled out, the meshed part and a loose end accepted.
         Case {
@@ -104,6 +111,29 @@ fn cases() -> Vec<Case> {
             reach: reach(),
             apart: vec![("K2", "C1"), ("C4", "K1"), ("C2", "K2")],
             accept: vec!["several-sources:S1", "loose-end:C4:start", "no-source:K2"],
+            by: vec![],
+        },
+        // A site, a joint cables pass through, weighted consumers, and who recorded what.
+        Case {
+            elements: vec![
+                Element::point("Core", Role::Source, "core", c(0.0, 0.0)),
+                Element::point("PoP", Role::Device, "pop", c(100.0, 0.0)),
+                Element::point("OLT", Role::Device, "olt", c(100.0, 0.0)),
+                Element::point("J", Role::Device, "joint", c(100.0, 60.0)),
+                Element::point("HÜP1", Role::Consumer, "hüp", c(130.0, 60.0)).with_weight(6),
+                Element::point("HÜP2", Role::Consumer, "hüp", c(100.0, 120.0)).with_weight(2),
+                Element::point("HÜP3", Role::Consumer, "hüp", c(160.0, 0.0)),
+                Element::line("F", "fibre", vec![c(0.0, 0.0), c(100.0, 0.0)]),
+                Element::line("D", "fibre", vec![c(100.0, 0.0), c(100.0, 60.0), c(100.0, 120.0)]),
+                Element::line("B", "fibre", vec![c(100.0, 60.0), c(130.0, 60.0)]),
+                Element::line("E", "fibre", vec![c(100.5, 0.0), c(160.0, 0.0)]),
+            ],
+            links: vec![("E", "OLT")],
+            places: vec![],
+            reach: Reach::new().sites().through("joint"),
+            apart: vec![("B", "HÜP1")],
+            accept: vec![],
+            by: vec![("HÜP1", "B", "answer:ana"), ("HÜP3", "E", "export")],
         },
     ]
 }
@@ -122,12 +152,13 @@ fn answers(net: &Network) -> String {
     ids.sort();
     for id in ids {
         out += &format!(
-            "{id}: {:?} {:?} {:?} {:?} {:?}\n",
+            "{id}: {:?} {:?} {:?} {:?} {:?} {}\n",
             net.neighbours(id).unwrap(),
             net.sources_of(id).unwrap(),
             net.path_to_source(id).unwrap(),
             net.consumers_behind(id).unwrap(),
             net.within(id).unwrap(),
+            net.count_behind(id).unwrap(),
         );
     }
     out
@@ -135,6 +166,11 @@ fn answers(net: &Network) -> String {
 
 fn build(case: &Case, order: &[usize]) -> Network {
     let mut net = Network::new();
+    // Where the reach is set does not matter: inference follows the state.
+    let reach_first = order.len() > 1 && order[0] % 2 == 0;
+    if reach_first {
+        net.set_reach(case.reach.clone());
+    }
     for &k in order {
         net.add(case.elements[k].clone()).unwrap();
     }
@@ -157,7 +193,12 @@ fn build(case: &Case, order: &[usize]) -> Network {
     for (a, b) in apart {
         net.separate(b, a).unwrap();
     }
-    net.connect(&case.reach);
+    for &(a, b, by) in &case.by {
+        net.link_by(b, a, by).unwrap();
+    }
+    if !reach_first {
+        net.set_reach(case.reach.clone());
+    }
     let mut accept = case.accept.clone();
     if order.first() > order.last() {
         accept.reverse();
@@ -218,4 +259,14 @@ fn the_answered_case_is_answered() {
     assert_eq!(net.separations(), [("C1", "K2"), ("C2", "K2"), ("C4", "K1")]);
     let asked: Vec<String> = net.check().into_iter().map(|q| q.id).collect();
     assert_eq!(asked, ["no-source:C4", "mixed-feeders:C4", "shorter-than-ends:C1"]);
+}
+
+#[test]
+fn the_fibre_case_counts_end_users() {
+    let case = &cases()[6];
+    let net = build(case, &(0..case.elements.len()).collect::<Vec<_>>());
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    assert_eq!(net.count_behind("F").unwrap(), 9);
+    assert_eq!(net.count_behind("J").unwrap(), 6);
+    assert_eq!(net.count_behind("E").unwrap(), 1);
 }

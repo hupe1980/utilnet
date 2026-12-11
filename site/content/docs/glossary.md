@@ -18,7 +18,7 @@ text = "What settles a question: `link`, `separate`, `set_open` or `accept`. Ans
 [[extra.terms]]
 term = "Basis"
 also = "provenance"
-text = "How a connection is known: `Recorded` in the source data, or `Inferred` with its `Evidence`."
+text = "How a connection is known: `Recorded` in the source data or by an answer, with who recorded it, or `Inferred` with its `Evidence`."
 
 [[extra.terms]]
 term = "Candidate"
@@ -27,7 +27,7 @@ text = "Something a line end could join: a point within reach, or another line. 
 [[extra.terms]]
 term = "Consumer"
 also = "house connection, end user, service connection"
-text = "An element that takes from the network. Tracing counts consumers."
+text = "An element that takes from the network. Tracing counts consumers, each by its weight."
 
 [[extra.terms]]
 term = "Consumers behind"
@@ -36,7 +36,7 @@ text = "The consumers that lose every source without an element. In a ring, none
 
 [[extra.terms]]
 term = "Consumers in doubt"
-text = "What a question puts at stake: the consumers of a part with no source or several, or those behind elements that state another feeder. Questions are sorted by it."
+text = "What a question puts at stake: the end users, consumers counted by weight, of a part with no source or several, or behind elements that state another feeder. Questions are sorted by it."
 
 [[extra.terms]]
 term = "Container"
@@ -59,7 +59,7 @@ text = "A source, device, consumer, line or container, with the id of the source
 
 [[extra.terms]]
 term = "Evidence"
-text = "Why an inferred connection was made: `Touch` (within 1 mm), `NearObject` or `NearLine`, with the distance in metres."
+text = "Why an inferred connection was made: `Touch` (within 1 mm), `OnLine` (a point the line is drawn through), `NearObject` or `NearLine`, with the distance in metres."
 
 [[extra.terms]]
 term = "Feeder"
@@ -94,16 +94,21 @@ text = "Something the data leave open, with a stable id built from your ids, the
 [[extra.terms]]
 term = "Reach"
 also = "snapping tolerance, network tolerance"
-text = "How far a line end may stop from what it joins, set per kind of object. There is no default and no single tolerance."
+text = "How the network infers connections, set with `set_reach`: how far a line end may stop from what it joins, per kind of object, and whether sites and points on lines are joined. There is no default distance and no single tolerance."
 
 [[extra.terms]]
 term = "Recorded connection"
 also = "explicit connectivity, association"
-text = "A connection the source data state, added with `link`. Never replaced by an inference."
+text = "A connection the source data or a reviewer state, added with `link` or `link_by` (with who recorded it). Never replaced by an inference."
 
 [[extra.terms]]
 term = "Separation"
-text = "Two elements answered as not joined: the connection between them goes, and `connect` never infers it again. `separations` lists them for saving."
+text = "Two elements answered as not joined: the connection between them goes and is never inferred again. `separations` lists them for saving."
+
+[[extra.terms]]
+term = "Site"
+also = "assembly, coincident points"
+text = "Several points drawn at one place, such as PoP and OLT. With `Reach::sites`, a line end touching them joins each."
 
 [[extra.terms]]
 term = "Source"
@@ -116,9 +121,19 @@ also = "subnetwork name"
 text = "The feeder the source data say an element belongs to, given with `with_feeder`. Compared with the feeder utilnet finds."
 
 [[extra.terms]]
+term = "Through"
+also = "midspan connectivity, pass-through"
+text = "A kind of point lines are drawn through instead of ending at, such as a joint closure. With `Reach::through`, such a point on a line joins it, and the line stays one element."
+
+[[extra.terms]]
 term = "Touch"
 also = "coincident ends"
 text = "Two ends within 1 mm (`TOUCH`): the precision of a drawing."
+
+[[extra.terms]]
+term = "Weight"
+also = "households, units, end users"
+text = "How many end users a consumer stands for, set with `with_weight`: six flats behind one house connection count six. 1 unless set."
 +++
 
 For the ideas behind the terms, read [How it works](@/docs/how-it-works.md).

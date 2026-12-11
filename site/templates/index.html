@@ -26,7 +26,7 @@
       "author": { "@type": "Person", "name": {{ config.author | json_encode | safe }}, "url": "https://github.com/hupe1980" },
       "sameAs": [{{ config.extra.crates_io | json_encode | safe }}, {{ config.extra.docs_rs | json_encode | safe }}],
       "isAccessibleForFree": true,
-      "keywords": "utility network, network topology, connectivity, GIS, tracing, feeder, subnetwork, open point, electricity, fibre, gas, water, district heating, Rust, WebAssembly"
+      "keywords": "utility network, network topology, connectivity, GIS, topology validation, tracing, feeder, subnetwork, open point, midspan connectivity, FTTH, electricity, fibre, gas, water, district heating, Rust, WebAssembly"
     },
     {
       "@type": "FAQPage",
@@ -70,9 +70,9 @@
         <g class="label"><text x="20" y="44" text-anchor="middle">S-WEST</text><text x="380" y="44" text-anchor="middle">S-EAST</text><text x="200" y="48" text-anchor="middle">SW1 open</text><text x="298" y="92">L2 states W</text><text x="163" y="86">H4: loose end</text></g>
       </svg>
       <ol class="questions">
-        <li><code>loose-end:L4:start</code><span>1 consumer</span></li>
-        <li><code>mixed-feeders:C3</code><span>1 consumer</span></li>
-        <li><code>no-source:H4</code><span>1 consumer</span></li>
+        <li><code>loose-end:L4:start</code><span>1 end user</span></li>
+        <li><code>mixed-feeders:C3</code><span>1 end user</span></li>
+        <li><code>no-source:H4</code><span>1 end user</span></li>
       </ol>
       <p class="legend"><i class="w"></i> feeder <code>C1</code>, complete &nbsp; <i class="e"></i> feeder <code>C3</code>, one question &nbsp; <i class="q"></i> in doubt<span>From <a href="{{ config.extra.repository }}/blob/main/examples/check.rs">examples/check.rs</a>, an invented street.</span></p>
     </figure>
@@ -86,9 +86,9 @@
     <h2 id="how">From a drawing to a network</h2>
     <ol class="steps">
       <li><strong><code>Element</code></strong><span>sources, devices, consumers, lines and containers, with the ids of your data and the feeder they state</span></li>
-      <li><strong><code>link</code></strong><span>the connections your data record: they always win</span></li>
-      <li><strong><code>connect</code></strong><span>the rest inferred at line ends, by touch or within a reach you set per kind of object</span></li>
-      <li><strong><code>check</code></strong><span>every question in one list, the ones that leave the most consumers in doubt first</span></li>
+      <li><strong><code>set_reach</code></strong><span>how to infer the rest: touch, a reach per kind of object, sites, joints lines run through</span></li>
+      <li><strong><code>link</code></strong><span>the connections your data record, with who recorded them: they always win</span></li>
+      <li><strong><code>check</code></strong><span>every question in one list, the ones that leave the most end users in doubt first; always current</span></li>
       <li><strong><code>accept</code></strong><span>answers by id: accept, keep two elements apart, open a switch; replayed after the next import</span></li>
       <li><strong><code>feeders</code></strong><span>what hangs together behind each source, ready for a power-flow tool once complete</span></li>
     </ol>
@@ -96,7 +96,7 @@
 
   <div class="split">
     <section>
-      <h2 id="connect">Connect and ask</h2>
+      <h2 id="connect">Infer and ask</h2>
       <p>Add what the export holds, infer the rest, and see what is left open.</p>
 {{ load_data(path="includes/snippet-connect.md", format="plain") | markdown | safe }}
     </section>
@@ -111,11 +111,11 @@
     <h2 id="why">Built for data you did not draw</h2>
     <div class="grid features">
       <div class="card"><h3>No guesses</h3><p>A crossing is not a joint. An end near two cabinets, or on two stacked points, is a <a href="{{ get_url(path='@/docs/questions.md') }}">question</a> with a stable id, not the nearer one.</p></div>
-      <div class="card"><h3>Every connection says how</h3><p>Recorded, or inferred by touch, near an object or near a line, with the distance. Recorded always wins; between inferences the strongest.</p></div>
+      <div class="card"><h3>Every connection says how</h3><p>Recorded, and by whom, or inferred by touch, on the line, near an object or near a line, with the distance. Recorded always wins; between inferences the strongest.</p></div>
       <div class="card"><h3>Any order, same answer</h3><p>Shuffle the input: the same connections, the same question ids, the same feeders, the same lists, in the same order.</p></div>
       <div class="card"><h3>Hostile input</h3><p>A line across the whole plane, thousands of stacked points, NaN reach: bounded time and memory, no panic. See <a href="{{ get_url(path='@/docs/security.md') }}">security</a>.</p></div>
-      <div class="card"><h3>Large networks</h3><p>480,000 elements connect in under a second; the consumers behind every element are counted in a twentieth of one.</p></div>
-      <div class="card"><h3>Answers that stay</h3><p>Accept a question, separate a wrong join, open a switch. <a href="{{ get_url(path='@/docs/answers.md') }}">Answers</a> refer to your ids, so they survive the next export.</p></div>
+      <div class="card"><h3>Large networks</h3><p>480,000 elements are connected and checked in under a second; the end users behind every element are counted in a twentieth of one.</p></div>
+      <div class="card"><h3>Answers that stay</h3><p>Accept a question, separate a wrong join, open a switch: the next check shows it at once. <a href="{{ get_url(path='@/docs/answers.md') }}">Answers</a> refer to your ids, so they survive the next export.</p></div>
     </div>
   </section>
 

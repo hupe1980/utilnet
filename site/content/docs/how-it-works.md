@@ -22,8 +22,10 @@ utilnet makes three choices instead:
 
 1. **A reach per kind of object**, set by whoever knows the export: 2 m for stations, touch for houses.
 2. **Exactly one candidate, or a question.** Two cabinets in reach, two stacked points, an end that reaches nothing:
-   nothing is joined, and a question with a stable id says so.
-3. **Every connection keeps its evidence:** recorded, touch, near an object or near a line, with the distance.
+   nothing is joined, and a question with a stable id says so. Where the drawing does say it (several pieces of
+   equipment at one site, a cable drawn through a joint), you switch it on and every candidate is joined.
+3. **Every connection keeps its evidence:** recorded (and by whom), touch, on the line, near an object or near a line,
+   with the distance.
 
 ## One model for every sector
 
@@ -69,9 +71,9 @@ element when every way from every source to the consumer passes through it. In g
 
 ## Questions, ordered by what they put in doubt
 
-Every question carries the number of consumers it leaves in doubt: the consumers of a part with no source or several,
-or those behind elements that state another feeder. `check()` returns the questions with the most first, so the first
-answer settles the most homes. See [Questions](@/docs/questions.md). Answers are kept by id and replayed after the next
+Every question carries the number of end users it leaves in doubt: the consumers, by weight, of a part with no source
+or several, or those behind elements that state another feeder. `check()` returns the questions with the most first,
+so the first answer settles the most homes. See [Questions](@/docs/questions.md). Answers are kept by id and replayed after the next
 import: see [Answers](@/docs/answers.md).
 
 ## Where it fits
@@ -93,9 +95,10 @@ line and in the browser through WebAssembly.
 |---|---|
 | a GIS platform with editing, versions and services | a library: a model, inference, checks and tracing |
 | one network tolerance for the topology | a reach per kind of object |
+| coincident and midspan connectivity | sites and kinds lines pass through, off unless set |
 | subnetwork, subnetwork controller | feeder, source |
 | inconsistent subnetwork names (error 001890) | `mixed-feeders` question |
-| error features, dirty areas | questions with stable ids; an index rebuilt per change |
+| error features, dirty areas, validate topology | questions with stable ids, always current |
 
 utilnet is not affiliated with Esri. It suits a pipeline, a check before import, a browser tool or a research script;
 it does not replace a GIS.

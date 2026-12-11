@@ -24,14 +24,21 @@ The work grows with the network, not with the length of a line or the size of th
 
 | On a street of 484,001 elements (22,000 sections) | Time on a laptop |
 |---|---|
-| `connect` | about 0.5 s |
-| `check` | about 0.15 s |
+| infer the connections (first read after `set_reach`) | about 0.6 s |
+| `check` | about 0.1 s |
 | `accept` 22,000 saved answers, then `check` | about 0.005 s |
 | `feeders` | about 0.05 s |
 | `count_behind` for every element | about 0.05 s |
 
 Run it yourself: `cargo run --release --example street -- 22000`.
 
-The spatial grid adapts its cell to the data, so one line across the whole plane takes the memory of a short one.
-Tracing and questions are worked out once per state of the network and reused until the next change: `add`, `link`,
-`separate`, `set_open` and `connect` start afresh; `accept` and `reopen` do not.
+The spatial grid adapts its cell to the data, so one line across the whole plane takes the memory of a short one, and
+a search near a line measures only the segments nearby, however many vertices the line has.
+
+Inference, tracing and questions are worked out on the first read after a change and kept until the next one:
+
+| Call | Inference | Tracing and questions |
+|---|---|---|
+| `add`, `link`, `link_by`, `separate`, `set_reach` | again | again |
+| `set_open` | kept | again |
+| `accept`, `reopen`, `place` | kept | kept |

@@ -4,9 +4,10 @@
 //! devices and consumers, and lines lie in ducts and trenches. `utilnet` holds that shape for any sector:
 //!
 //! - **Connection and place are separate.** Two cables in one trench lie next to each other; they are not joined.
-//! - **Every connection says how it is known:** recorded in the source data, or inferred from the drawing with the
-//!   evidence and the distance. What cannot be inferred safely becomes a [`Question`].
-//! - **Questions come in the order worth answering:** the ones that leave the most consumers in doubt first.
+//! - **Every connection says how it is known:** recorded in the source data (and by whom), or inferred from the
+//!   drawing with the evidence and the distance. What cannot be inferred safely becomes a [`Question`].
+//! - **Nothing to re-run:** inferred connections and questions follow every change at once.
+//! - **Questions come in the order worth answering:** the ones that leave the most end users in doubt first.
 //! - **Answers are kept:** accept a question, keep two elements apart, open a switch; save them and replay them after
 //!   the next import.
 //! - **Tracing** answers which source feeds an element, by which path, and which consumers hang on it.
@@ -21,7 +22,7 @@
 //! net.add(Element::point("H1", Role::Consumer, "house", Coord::new(80.0, 0.0)))?;
 //!
 //! // A station is reached within 2 m of its point, a house only by touch.
-//! net.connect(&Reach::new().object("station", 2.0));
+//! net.set_reach(Reach::new().object("station", 2.0));
 //! assert!(net.check().is_empty());
 //! assert_eq!(net.consumers_behind("C1")?, ["H1"]);
 //! assert_eq!(net.path_to_source("H1")?, Some(vec!["H1", "C1", "S1"]));
@@ -30,15 +31,15 @@
 //! ```
 //!
 //! Every answer is the same whatever order the data arrive in, and the work stays proportional to the network:
-//! about 480,000 elements connect in about half a second.
+//! about 480,000 elements are connected in about half a second.
 //!
 //! # The calls
 //!
 //! | Step | Call |
 //! |---|---|
 //! | Build | [`Network::add`] with [`Element::point`], [`Element::line`], [`Element::container`] |
-//! | Record | [`Network::link`] (connections the data state), [`Network::place`] (cable in duct in trench) |
-//! | Infer | [`Network::connect`] with a [`Reach`] per kind of object |
+//! | Infer | [`Network::set_reach`]: a [`Reach`] per kind of object, [sites](Reach::sites), kinds lines pass [through](Reach::through) |
+//! | Record | [`Network::link`], [`Network::link_by`] (connections the data state), [`Network::place`] (cable in duct in trench) |
 //! | Ask | [`Network::check`]: every [`Question`], most consumers in doubt first |
 //! | Answer | [`Network::accept`], [`Network::separate`], [`Network::set_open`]; saved with [`Network::accepted`] and [`Network::separations`] |
 //! | Trace | [`Network::sources_of`], [`Network::path_to_source`], [`Network::consumers_behind`], [`Network::count_behind`] |
@@ -79,6 +80,7 @@ use std::sync::OnceLock;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use connect::Inference;
 use index::Index;
 
 /// The README's and the site's examples, run as tests.
@@ -162,6 +164,20 @@ pub struct Element {
     /// [`check`](Network::check) compares with the trace. Ignored on sources, open elements and containers.
     #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
     pub feeder: Option<String>,
+    /// How many end users a consumer stands for, such as the flats behind one house connection: what questions and
+    /// [`count_behind`](Network::count_behind) count. 1 unless set; ignored on everything but consumers.
+    #[cfg_attr(feature = "serde", serde(default = "one", skip_serializing_if = "is_one"))]
+    pub weight: u32,
+}
+
+#[cfg(feature = "serde")]
+fn one() -> u32 {
+    1
+}
+
+#[cfg(feature = "serde")]
+fn is_one(w: &u32) -> bool {
+    *w == 1
 }
 
 impl Element {
@@ -175,6 +191,7 @@ impl Element {
             open: false,
             length: None,
             feeder: None,
+            weight: 1,
         }
     }
 
@@ -188,6 +205,7 @@ impl Element {
             open: false,
             length: None,
             feeder: None,
+            weight: 1,
         }
     }
 
@@ -205,6 +223,12 @@ impl Element {
     /// Sets the recorded length in metres.
     pub fn with_length(mut self, metres: f64) -> Element {
         self.length = Some(metres);
+        self
+    }
+
+    /// Sets how many end users a consumer stands for: six flats behind one house connection count six.
+    pub fn with_weight(mut self, weight: u32) -> Element {
+        self.weight = weight;
         self
     }
 
@@ -254,8 +278,8 @@ pub enum Error {
     ToItself(String),
     /// Placing it there would make a container lie in itself.
     PlacementCycle(String, String),
-    /// The current [`check`](Network::check) asks no question with this id, accepted ones included: a typo, a
-    /// question asked before [`connect`](Network::connect), or one the data no longer raise.
+    /// The current [`check`](Network::check) asks no question with this id, accepted ones included: a typo, or one
+    /// the data no longer raise.
     UnknownQuestion(String),
 }
 
@@ -304,20 +328,26 @@ pub(crate) struct Link {
 }
 
 /// The network: elements, their connections and where lines lie.
+///
+/// Inferred connections follow the elements, the recorded connections, the answers and the [`Reach`]: there is no
+/// step to run, and every read reflects every change before it.
 #[derive(Clone, Debug, Default)]
 pub struct Network {
     pub(crate) elements: Vec<Element>,
     pub(crate) by_id: HashMap<String, usize>,
+    /// Recorded connections.
     pub(crate) links: Vec<Link>,
     /// (smaller index, larger index) → position in `links`.
     pub(crate) pairs: HashMap<(usize, usize), usize>,
     /// (inner, outer)
     pub(crate) placements: Vec<(usize, usize)>,
-    pub(crate) questions: Vec<Question>,
     /// The ids of accepted questions.
     pub(crate) accepted: BTreeSet<String>,
     /// Pairs (smaller index, larger index) answered as not joined.
     pub(crate) apart: BTreeSet<(usize, usize)>,
+    pub(crate) reach: Reach,
+    /// What inference found in the current state, built on first use; open states do not change it.
+    inference: OnceLock<Inference>,
     /// The trace index of the current state, built on first use and dropped on every change.
     cache: OnceLock<Index>,
 }
@@ -368,23 +398,97 @@ impl Network {
         self.cache.get_or_init(|| Index::build(self))
     }
 
+    /// What inference finds in the current state.
+    pub(crate) fn inference(&self) -> &Inference {
+        self.inference.get_or_init(|| connect::infer(self))
+    }
+
     /// Forgets everything derived from the current state.
     pub(crate) fn changed(&mut self) {
+        self.inference.take();
         self.cache.take();
+    }
+
+    /// Forgets what depends on open states: everything but inference.
+    pub(crate) fn switched(&mut self) {
+        self.cache.take();
+    }
+
+    /// Sets how connections are inferred from the drawing; every later answer follows it.
+    ///
+    /// A new network infers by touch only, as [`Reach::new`]. Each end of each line is joined by the strongest
+    /// evidence, in this order:
+    ///
+    /// 1. **Recorded:** a connection from [`link`](Network::link) at this end; the end is left alone.
+    /// 2. **Touch:** exactly one point within [`TOUCH`] (every one, with [`Reach::sites`]); if there is none, every
+    ///    end of another line within it (up to [`CANDIDATES`]).
+    /// 3. **Near an object:** exactly one object of a kind with a reach within that reach.
+    /// 4. **Near another line:** exactly one other line within [`Reach::lines`], if set.
+    /// 5. Otherwise a question: several candidates, or none. Read them with [`check`](Network::check).
+    ///
+    /// Points of a kind lines pass through ([`Reach::through`]) join every line they lie on. Pairs answered as not
+    /// joined with [`separate`](Network::separate) are no candidates anywhere. A line that merely crosses another
+    /// is not joined to it.
+    ///
+    /// Inference runs on the first read after a change and is kept until the next one; the result does not depend
+    /// on the order in which elements were added, and the work grows with the number of elements, not with the
+    /// length of the lines.
+    pub fn set_reach(&mut self, reach: Reach) {
+        self.changed();
+        self.reach = reach;
+    }
+
+    /// How connections are inferred.
+    pub fn reach(&self) -> &Reach {
+        &self.reach
     }
 
     /// Records a connection the source data state, such as a cable that names the cabinet it ends in, or an answer to
     /// a [`Question`].
     ///
-    /// A recorded connection is never replaced by an inferred one: [`connect`](Network::connect) leaves the end of a
-    /// line alone where a recorded connection already is. Linking a pair lifts its [separation](Network::separate):
-    /// the later answer wins.
+    /// A recorded connection is never replaced by an inferred one: inference leaves the end of a line alone where a
+    /// recorded connection already is. Linking a pair lifts its [separation](Network::separate): the later answer
+    /// wins. To say who or what recorded it, use [`link_by`](Network::link_by).
     pub fn link(&mut self, a: &str, b: &str) -> Result<(), Error> {
+        self.record(a, b, None)
+    }
+
+    /// Records a connection, as [`link`](Network::link), with who or what recorded it, such as `export` or
+    /// `answer:ana`: [`Basis::Recorded`] carries it. The later link of a pair sets it.
+    ///
+    /// ```
+    /// use utilnet::{Basis, Coord, Element, Network, Role};
+    ///
+    /// let mut net = Network::new();
+    /// net.add(Element::line("C1", "cable", vec![Coord::new(0.0, 0.0), Coord::new(50.0, 0.0)]))?;
+    /// net.add(Element::point("K1", Role::Device, "cabinet", Coord::new(52.0, 0.0)))?;
+    /// net.link_by("C1", "K1", "answer:ana")?;
+    /// assert_eq!(net.connections()[0].basis, Basis::Recorded { by: Some("answer:ana".into()) });
+    /// # Ok::<(), utilnet::Error>(())
+    /// ```
+    pub fn link_by(&mut self, a: &str, b: &str, by: impl Into<String>) -> Result<(), Error> {
+        self.record(a, b, Some(by.into()))
+    }
+
+    fn record(&mut self, a: &str, b: &str, by: Option<String>) -> Result<(), Error> {
         let (i, j) = self.pair(a, b)?;
         self.changed();
-        self.apart.remove(&(i.min(j), i.max(j)));
-        self.join(i, j, Basis::Recorded);
+        let key = (i.min(j), i.max(j));
+        self.apart.remove(&key);
+        let basis = Basis::Recorded { by };
+        match self.pairs.get(&key) {
+            Some(&k) => self.links[k].basis = basis,
+            None => {
+                self.pairs.insert(key, self.links.len());
+                self.links.push(Link { a: i, b: j, basis });
+            }
+        }
         Ok(())
+    }
+
+    /// Recorded connections, then inferred ones.
+    pub(crate) fn all_links(&self) -> impl Iterator<Item = &Link> {
+        self.links.iter().chain(&self.inference().links)
     }
 
     /// Two different elements that can be joined.
@@ -410,27 +514,10 @@ impl Network {
         }
     }
 
-    /// Adds a connection, or strengthens an existing one: a pair keeps the strongest basis it was given.
-    pub(crate) fn join(&mut self, a: usize, b: usize, basis: Basis) {
-        let key = (a.min(b), a.max(b));
-        match self.pairs.get(&key) {
-            Some(&k) => {
-                if basis.stronger_than(&self.links[k].basis) {
-                    self.links[k].basis = basis;
-                }
-            }
-            None => {
-                self.pairs.insert(key, self.links.len());
-                self.links.push(Link { a, b, basis });
-            }
-        }
-    }
-
     /// Every connection, recorded and inferred, sorted by the ids of its two elements.
     pub fn connections(&self) -> Vec<Connection> {
         let mut out: Vec<Connection> = self
-            .links
-            .iter()
+            .all_links()
             .map(|l| {
                 let (a, b) = (&self.elements[l.a].id, &self.elements[l.b].id);
                 let (a, b) = if a <= b { (a, b) } else { (b, a) };
@@ -445,8 +532,7 @@ impl Network {
     pub fn neighbours(&self, id: &str) -> Result<Vec<(&str, &Basis)>, Error> {
         let i = self.index_of(id)?;
         let mut out: Vec<(&str, &Basis)> = self
-            .links
-            .iter()
+            .all_links()
             .filter_map(|l| match (l.a == i, l.b == i) {
                 (true, _) => Some((self.elements[l.b].id.as_str(), &l.basis)),
                 (_, true) => Some((self.elements[l.a].id.as_str(), &l.basis)),
@@ -519,4 +605,34 @@ pub(crate) const LIMIT: f64 = 1e8;
 
 fn finite(c: Coord) -> bool {
     c.x.abs() <= LIMIT && c.y.abs() <= LIMIT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_states_and_acceptances_keep_inference() {
+        let mut net = Network::new();
+        net.add(Element::point("S", Role::Source, "station", Coord::new(0.0, 0.0))).unwrap();
+        net.add(Element::line("C", "cable", vec![Coord::new(0.0, 0.0), Coord::new(9.0, 0.0)])).unwrap();
+        net.check();
+        net.set_open("S", true).unwrap();
+        assert!(net.inference.get().is_some() && net.cache.get().is_none());
+        net.check();
+        net.accept("loose-end:C:end").unwrap();
+        assert!(net.inference.get().is_some() && net.cache.get().is_some());
+        for change in [
+            |n: &mut Network| n.link("S", "C").unwrap(),
+            |n: &mut Network| n.separate("S", "C").unwrap(),
+            |n: &mut Network| n.set_reach(Reach::new()),
+            |n: &mut Network| {
+                n.add(Element::point("H", Role::Consumer, "house", Coord::new(9.0, 0.0))).unwrap()
+            },
+        ] {
+            net.check();
+            change(&mut net);
+            assert!(net.inference.get().is_none() && net.cache.get().is_none());
+        }
+    }
 }

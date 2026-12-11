@@ -1,6 +1,6 @@
 +++
 title = "Questions"
-description = "What utilnet cannot settle from the data, with stable ids, sorted by the consumers each leaves in doubt."
+description = "What utilnet cannot settle from GIS data: loose ends, several candidates, unfed parts, mixed feeders. Stable ids, sorted by the end users each leaves in doubt."
 weight = 30
 
 [extra]
@@ -8,7 +8,7 @@ search_title = "Questions: loose ends, several candidates, parts and mixed feede
 +++
 
 utilnet never guesses. What the data leave open is a `Question`: an id that stays the same however the data are
-ordered, a kind, the elements concerned, a position if it is about one place, and the number of consumers it leaves in
+ordered, a kind, the elements concerned, a position if it is about one place, and the number of end users it leaves in
 doubt.
 
 ```rust
@@ -38,7 +38,9 @@ and from stated feeders. The ones that leave the most consumers in doubt come fi
 
 Many loose ends are plain ends of a cable: the question is whether something belongs there.
 
-## Consumers in doubt
+## End users in doubt
+
+Each consumer counts by its weight: 1 unless set with `with_weight`, so a house connection with six flats counts six.
 
 | Question | Counts |
 |---|---|
@@ -56,7 +58,7 @@ Your GIS may state, per element, which feeder it belongs to. Give it with `with_
 feeder it finds:
 
 ```rust
-use utilnet::{Coord, Element, Network, QuestionKind, Reach, Role};
+use utilnet::{Coord, Element, Network, QuestionKind, Role};
 
 fn main() -> Result<(), utilnet::Error> {
     let mut net = Network::new();
@@ -67,8 +69,6 @@ fn main() -> Result<(), utilnet::Error> {
         net.add(line.with_feeder(*label))?;
     }
     net.add(Element::point("H1", Role::Consumer, "house", Coord::new(120.0, 0.0)))?;
-    net.connect(&Reach::new());
-
     let q = &net.check()[0];
     assert_eq!(q.id, "mixed-feeders:C0");
     assert_eq!(q.kind, QuestionKind::MixedFeeders { labels: vec![("A".into(), 3), ("B".into(), 1)] });

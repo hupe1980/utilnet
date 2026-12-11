@@ -29,7 +29,7 @@ fn town(north: usize, east: usize, labels: bool, wrong_join: bool) -> Network {
         net.add(Element::line("W", "cable", vec![c(0.0, north as f64 * 30.0), c(east as f64 * 30.0, 0.0)]))
             .unwrap();
     }
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     net
 }
 
@@ -62,7 +62,7 @@ fn a_loose_end_blocks_its_feeder_and_an_unfed_part_has_no_source() {
     net.add(Element::line("Z", "cable", vec![c(10.0, 90.0), c(10.0, 120.0)])).unwrap();
     net.add(Element::line("U", "cable", vec![c(500.0, 0.0), c(510.0, 0.0)])).unwrap();
     net.add(Element::point("HU", Role::Consumer, "house", c(510.0, 0.0))).unwrap();
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     let feeders = net.feeders();
     let north = feeders.iter().find(|f| f.id == "CN1").unwrap();
     assert!(!north.is_complete());
@@ -82,7 +82,7 @@ fn open_and_closed_points_bound_feeders() {
         net.add(Element::point("X", Role::Device, "switch", c(50.0, 0.0)).with_open(open)).unwrap();
         net.add(Element::line("C1", "cable", vec![c(0.0, 0.0), c(50.0, 0.0)])).unwrap();
         net.add(Element::line("C2", "cable", vec![c(50.0, 0.0), c(100.0, 0.0)])).unwrap();
-        net.connect(&Reach::new());
+        net.set_reach(Reach::new());
         net
     };
     let open = build(true).feeders();
@@ -143,7 +143,7 @@ fn unlabelled_elements_and_sources_do_not_count() {
     street(&mut net, "N", 2, true, Some("N"));
     net.add(Element::line("CX", "cable", vec![c(0.0, 60.0), c(0.0, 90.0)])).unwrap();
     net.add(Element::point("HX", Role::Consumer, "house", c(0.0, 90.0))).unwrap();
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     assert!(net.check().is_empty(), "{:?}", net.check());
 }
 
@@ -162,7 +162,7 @@ fn a_wrong_label_counts_the_consumers_behind_it_once() {
             .unwrap();
         net.add(Element::point(format!("H{k}"), Role::Consumer, "house", c(b, 10.0))).unwrap();
     }
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     let q = &net.check()[0];
     assert_eq!(q.elements, ["C2", "C4"]);
     assert_eq!(q.consumers, 4);

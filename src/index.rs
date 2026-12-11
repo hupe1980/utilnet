@@ -32,7 +32,8 @@ pub(crate) struct Index {
     pub(crate) part: Vec<usize>,
     /// Per part root: closed sources and consumers in it.
     pub(crate) part_sources: Vec<u32>,
-    pub(crate) part_consumers: Vec<u32>,
+    /// Per part root: its consumers, by weight.
+    pub(crate) part_consumers: Vec<u64>,
     /// Per part root: the sources tracing reaches from inside it, by id (closed ones inside, open ones beside it).
     part_reached: Vec<Vec<usize>>,
     /// The feeder group of each member (closed, not a source, not a container); `NONE` otherwise.
@@ -43,8 +44,8 @@ pub(crate) struct Index {
     /// The dominator tree below a virtual root that feeds every source: `idom` per element, `NONE` if unreached.
     idom: Vec<usize>,
     dominated: Vec<Vec<usize>>,
-    /// Per element, the consumers that lose every source without it.
-    behind_count: Vec<u32>,
+    /// Per element, the consumers that lose every source without it, by weight.
+    behind_count: Vec<u64>,
     /// Every question of this state, asked on first use.
     pub(crate) asked: OnceLock<Asked>,
 }
@@ -67,10 +68,10 @@ fn unite(root: &mut [usize], a: usize, b: usize) {
 impl Index {
     pub(crate) fn build(net: &Network) -> Index {
         let n = net.elements.len();
-        let rank = net.ranks();
+        let rank = net.inference().rank.clone();
         let e = &net.elements;
         let mut adjacent = vec![Vec::new(); n];
-        for l in &net.links {
+        for l in net.all_links() {
             adjacent[l.a].push(l.b);
             adjacent[l.b].push(l.a);
         }
@@ -81,11 +82,12 @@ impl Index {
         let closed = |i: usize| !e[i].open && e[i].role != Role::Container;
         let source = |i: usize| e[i].role == Role::Source;
         let member = |i: usize| closed(i) && !source(i);
+        let weight = |i: usize| u64::from(e[i].weight);
 
         // Parts and groups.
         let mut proot: Vec<usize> = (0..n).collect();
         let mut groot: Vec<usize> = (0..n).collect();
-        for l in &net.links {
+        for l in net.all_links() {
             if closed(l.a) && closed(l.b) {
                 unite(&mut proot, l.a, l.b);
             }
@@ -95,7 +97,7 @@ impl Index {
         }
         let mut part = vec![NONE; n];
         let mut group = vec![NONE; n];
-        let (mut part_sources, mut part_consumers) = (vec![0u32; n], vec![0u32; n]);
+        let (mut part_sources, mut part_consumers) = (vec![0u32; n], vec![0u64; n]);
         let mut part_reached: Vec<Vec<usize>> = vec![Vec::new(); n];
         for i in 0..n {
             if closed(i) {
@@ -106,7 +108,7 @@ impl Index {
                         part_sources[r] += 1;
                         part_reached[r].push(i);
                     }
-                    Role::Consumer => part_consumers[r] += 1,
+                    Role::Consumer => part_consumers[r] = part_consumers[r].saturating_add(weight(i)),
                     _ => {}
                 }
             }
@@ -114,7 +116,7 @@ impl Index {
                 group[i] = find(&mut groot, i);
             }
         }
-        for l in &net.links {
+        for l in net.all_links() {
             for (s, x) in [(l.a, l.b), (l.b, l.a)] {
                 if source(s) && e[s].open && closed(x) {
                     part_reached[part[x]].push(s);
@@ -158,13 +160,13 @@ impl Index {
             order.extend_from_slice(&dominated[order[k]]);
             k += 1;
         }
-        let mut behind_count = vec![0u32; n];
+        let mut behind_count = vec![0u64; n];
         for &v in order.iter().rev() {
             if e[v].role == Role::Consumer {
-                behind_count[v] += 1;
+                behind_count[v] = behind_count[v].saturating_add(weight(v));
             }
             if idom[v] != n {
-                behind_count[idom[v]] += behind_count[v];
+                behind_count[idom[v]] = behind_count[idom[v]].saturating_add(behind_count[v]);
             }
         }
         Index {
@@ -184,22 +186,24 @@ impl Index {
         }
     }
 
-    /// How many consumers lose every source without `i`.
-    pub(crate) fn behind_count(&self, i: usize) -> usize {
-        self.behind_count[i] as usize
+    /// How many consumers, by weight, lose every source without `i`.
+    pub(crate) fn behind_count(&self, i: usize) -> u64 {
+        self.behind_count[i]
     }
 
     /// The consumers that lose every source without at least one of `set`: each counted once, however many of
     /// `set` stand before it. Elements no source reaches count themselves when they are consumers.
-    pub(crate) fn behind_any(&self, net: &Network, set: &[usize]) -> usize {
+    pub(crate) fn behind_any(&self, net: &Network, set: &[usize]) -> u64 {
         let marked: std::collections::HashSet<usize> = set.iter().copied().collect();
         // Whether a strict dominator of each element visited is marked, remembered along the way.
         let mut covered: HashMap<usize, bool> = HashMap::new();
         let n = self.idom.len();
-        let mut total = 0;
+        let mut total = 0u64;
         for &d in &marked {
             if self.idom[d] == NONE {
-                total += usize::from(net.elements[d].role == Role::Consumer);
+                if net.elements[d].role == Role::Consumer {
+                    total = total.saturating_add(u64::from(net.elements[d].weight));
+                }
                 continue;
             }
             let mut walked = Vec::new();
@@ -221,7 +225,7 @@ impl Index {
                 covered.insert(w, hit);
             }
             if !hit {
-                total += self.behind_count[d] as usize;
+                total = total.saturating_add(self.behind_count[d]);
             }
         }
         total

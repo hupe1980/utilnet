@@ -1,6 +1,6 @@
 +++
 title = "Getting started"
-description = "Install utilnet, add a few elements, connect them, read the questions and trace."
+description = "Install utilnet, add elements from a GIS export, set how connections are inferred, read the questions and trace."
 weight = 10
 
 [extra]
@@ -28,12 +28,12 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::line("C1", "cable", vec![Coord::new(1.2, 0.0), Coord::new(80.0, 0.0)]))?;
     net.add(Element::point("H1", Role::Consumer, "house", Coord::new(80.0, 0.0)))?;
 
-    // 2. Connections your data record, if any: `net.link("C1", "S1")?`.
+    // 2. How to infer connections. A station is reached within 2 m, a house only by touch.
+    net.set_reach(Reach::new().object("station", 2.0));
 
-    // 3. Infer the rest at line ends. A station is reached within 2 m, a house only by touch.
-    net.connect(&Reach::new().object("station", 2.0));
+    // 3. Connections your data record, if any: `net.link("C1", "S1")?`. They always win.
 
-    // 4. What is left open, the questions that matter most first.
+    // 4. What is left open, the questions that matter most first. Every answer follows every change at once.
     for question in net.check() {
         println!("{question}");
     }
@@ -56,11 +56,12 @@ fn main() -> Result<(), utilnet::Error> {
 | `Element::container(id, kind, points)` | a duct or trench; holds lines, is never joined |
 
 `kind` is your own word. utilnet attaches no meaning to it, except that a [`Reach`](@/docs/connections.md) is set
-per kind. Three builders add what your data state:
+per kind. Four builders add what your data state:
 
 - `.with_open(true)`: an open switch, fuse or valve. It separates the network.
 - `.with_length(metres)`: the recorded length, checked against the distance between the ends.
 - `.with_feeder(label)`: the feeder the data state, checked against the one utilnet finds.
+- `.with_weight(n)`: how many end users a consumer stands for, such as six flats behind one house connection.
 
 ## Errors
 
@@ -72,7 +73,7 @@ Ids are printed with control characters escaped.
 ## Next
 
 - [How it works](@/docs/how-it-works.md): the model, and why there is no single tolerance.
-- [Connections and evidence](@/docs/connections.md): how line ends are joined.
+- [Connections and evidence](@/docs/connections.md): how line ends, sites and joints are joined.
 - [Questions](@/docs/questions.md): what each one means and which to answer first.
 - [Answers](@/docs/answers.md): how to answer each kind, and replay the answers after the next import.
 - [Tracing and feeders](@/docs/tracing-and-feeders.md): what hangs on what.

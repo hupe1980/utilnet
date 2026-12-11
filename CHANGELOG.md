@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.0 (2026-12-12)
+
+A hard cut: inference follows the state, so an answer shows at once. Sites, cables drawn through joints, weighted
+end users, and who recorded a connection. From trasse's first use of 0.2.
+
+### Added
+
+- `Network::set_reach()` and `reach()`: how connections are inferred, held by the network.
+- `Reach::sites()`: a line end touching several points (up to `CANDIDATES`) joins each of them.
+- `Reach::through(kind)`: a point of that kind lying on a line, away from its ends, joins the line, with
+  `Evidence::OnLine`. Lines are not split.
+- `Element::with_weight()` and `Element.weight`: how many end users a consumer stands for.
+- `Network::link_by()`: a recorded connection with who or what recorded it.
+
+### Changed (breaking)
+
+- `Network::connect()` is gone. Inferred connections and line-end questions are worked out on the first read after a
+  change and follow `add`, `link`, `separate` and `set_reach` at once. A new network infers by touch only.
+- `Basis::Recorded` is `Basis::Recorded { by: Option<String> }`; `Basis` is `#[non_exhaustive]`.
+- `Question.consumers` and `count_behind()` count consumers by weight, as `u64`.
+- `Reach` serialises its kinds in sorted order.
+
+### Fixed
+
+- A `link` did not clear a line-end question until `connect` ran again; `separate` and `add` had the same delay.
+- Searching near a line measured the whole line per candidate; it measures only the segments nearby, so a line of
+  100,000 vertices near 10,000 points stays cheap.
+
 ## 0.2.0 (2026-12-11)
 
 A hard cut: answers to questions that survive a re-import, results that do not depend on the order of the data,

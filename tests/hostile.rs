@@ -20,7 +20,7 @@ fn a_line_across_the_whole_range_is_cheap() {
     net.add(Element::line("A", "cable", vec![c(10.0, 0.0), c(1000.0, 0.0)])).unwrap();
     net.add(Element::line("B", "cable", vec![c(500.0, 0.3), c(500.0, 50.0)])).unwrap();
     let start = Instant::now();
-    net.connect(&Reach::new().lines(0.5));
+    net.set_reach(Reach::new().lines(0.5));
     net.check();
     assert!(start.elapsed() < limit(1000), "{:?}", start.elapsed());
     assert!(matches!(net.neighbours("B").unwrap()[..], [("A", Basis::Inferred(Evidence::NearLine { .. }))]));
@@ -31,7 +31,7 @@ fn a_long_diagonal_is_found_in_the_middle() {
     let mut net = Network::new();
     net.add(Element::line("L", "x", vec![c(0.0, 0.0), c(1e7, 1e7)])).unwrap();
     net.add(Element::line("M", "x", vec![c(5e6, 5e6 + 0.2), c(0.0, 1e7)])).unwrap();
-    net.connect(&Reach::new().lines(0.5));
+    net.set_reach(Reach::new().lines(0.5));
     assert_eq!(net.neighbours("M").unwrap()[0].0, "L");
 }
 
@@ -43,7 +43,7 @@ fn stacked_points_make_short_questions() {
         net.add(Element::line(format!("C{k}"), "cable", vec![c(0.0, 0.0), c(100.0, k as f64)])).unwrap();
     }
     let start = Instant::now();
-    net.connect(&Reach::new().object("cabinet", 1.0));
+    net.set_reach(Reach::new().object("cabinet", 1.0));
     let questions = net.check();
     assert!(start.elapsed() < limit(5000), "{:?}", start.elapsed());
     assert!(net.connections().is_empty());
@@ -65,7 +65,7 @@ fn a_crowd_of_line_ends_is_a_question_and_a_joint_is_not() {
             ))
             .unwrap();
         }
-        net.connect(&Reach::new());
+        net.set_reach(Reach::new());
         net
     };
     let joint = star(3);
@@ -83,7 +83,7 @@ fn a_crowd_of_line_ends_is_a_question_and_a_joint_is_not() {
 #[test]
 fn degenerate_inputs_do_not_panic() {
     let mut empty = Network::new();
-    empty.connect(&Reach::new());
+    empty.set_reach(Reach::new());
     assert!(empty.check().is_empty());
     assert!(empty.feeders().is_empty());
 
@@ -97,7 +97,7 @@ fn degenerate_inputs_do_not_panic() {
         Reach::new().object("station", -1.0).lines(f64::NEG_INFINITY),
         Reach::new().object("x", f64::INFINITY),
     ] {
-        net.connect(&reach);
+        net.set_reach(reach.clone());
         net.check();
         net.feeders();
         for id in ["S", "Zero", "Loop", "T"] {
@@ -114,7 +114,7 @@ fn control_characters_are_escaped_in_text() {
     let id = "C\u{1b}[2J\nforged";
     let mut net = Network::new();
     net.add(Element::line(id, "cable", vec![c(0.0, 0.0), c(10.0, 0.0)])).unwrap();
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     let text: String = net.check().iter().map(|q| q.to_string()).collect::<Vec<_>>().join("|");
     assert!(!text.chars().any(char::is_control), "{text:?}");
     assert!(text.contains(r"C\u{1b}[2J\nforged"), "{text}");
@@ -137,10 +137,10 @@ fn counting_behind_every_element_is_near_linear() {
             .unwrap();
         net.add(Element::point(format!("H{k:05}"), Role::Consumer, "house", c(x + 10.0, 5.0))).unwrap();
     }
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     let ids: Vec<String> = net.elements().map(|e| e.id.clone()).collect();
     let start = Instant::now();
-    let total: usize = ids.iter().map(|id| net.count_behind(id).unwrap()).sum();
+    let total: u64 = ids.iter().map(|id| net.count_behind(id).unwrap()).sum();
     assert!(start.elapsed() < limit(5000), "{:?}", start.elapsed());
     // The station carries every house, cable k the houses from k on, each service and house its own.
     assert_eq!(total, n + n * (n + 1) / 2 + 2 * n);
@@ -154,7 +154,7 @@ fn replaying_ten_thousand_answers_is_cheap() {
         let x = k as f64 * 10.0;
         net.add(Element::line(format!("C{k:05}"), "cable", vec![c(x, 0.0), c(x + 5.0, 0.0)])).unwrap();
     }
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     let saved: Vec<String> = (0..10_000).map(|k| format!("loose-end:C{k:05}:start")).collect();
     let start = Instant::now();
     for (k, id) in saved.iter().enumerate() {
@@ -168,4 +168,56 @@ fn replaying_ten_thousand_answers_is_cheap() {
     assert!(start.elapsed() < limit(1000), "{:?}", start.elapsed());
     assert_eq!(left, 20_000);
     assert_eq!(net.accepted().len(), 10_000);
+}
+
+#[test]
+fn a_long_line_with_many_points_on_it_is_cheap() {
+    // 100,000 vertices, a passed-through point on every tenth: each point measures only the segments in its cells.
+    let mut net = Network::new();
+    let vertices: Vec<Coord> =
+        (0..100_000).map(|k| c(k as f64, if k % 2 == 0 { 0.0 } else { 0.0001 })).collect();
+    net.add(Element::line("L", "cable", vertices)).unwrap();
+    for k in (5..100_000).step_by(10) {
+        net.add(Element::point(format!("J{k}"), Role::Device, "joint", c(k as f64, 0.0))).unwrap();
+    }
+    let start = Instant::now();
+    net.set_reach(Reach::new().through("joint").lines(1.0));
+    let questions = net.check();
+    assert!(start.elapsed() < limit(1000), "{:?}", start.elapsed());
+    assert_eq!(net.neighbours("L").unwrap().len(), 10_000);
+    assert_eq!(questions.len(), 3, "two loose ends and no source");
+}
+
+#[test]
+fn a_site_of_thousands_of_points_is_a_short_question() {
+    let mut net = Network::new();
+    for k in 0..10_000 {
+        net.add(Element::point(format!("P{k}"), Role::Device, "pop", c(0.0, 0.0))).unwrap();
+    }
+    net.add(Element::line("F", "fibre", vec![c(0.0, 0.0), c(100.0, 0.0)])).unwrap();
+    let start = Instant::now();
+    net.set_reach(Reach::new().sites());
+    let questions = net.check();
+    assert!(start.elapsed() < limit(1000), "{:?}", start.elapsed());
+    let q = questions.iter().find(|q| q.id == "several-candidates:F:start").unwrap();
+    assert_eq!(q.elements.len(), 1 + CANDIDATES);
+    assert!(net.connections().is_empty());
+}
+
+#[test]
+fn the_largest_weights_do_not_overflow() {
+    let mut net = Network::new();
+    net.add(Element::line("C", "cable", vec![c(0.0, 0.0), c(10.0, 0.0)])).unwrap();
+    net.add(Element::point("S", Role::Source, "station", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("K", Role::Device, "cabinet", c(10.0, 0.0))).unwrap();
+    for k in 0..1000 {
+        let at = c(10.0, 10.0 + k as f64 * 10.0);
+        net.add(Element::line(format!("D{k}"), "cable", vec![c(10.0, 0.0), at])).unwrap();
+        net.add(Element::point(format!("H{k}"), Role::Consumer, "house", at).with_weight(u32::MAX)).unwrap();
+    }
+    let all = 1000 * u64::from(u32::MAX);
+    net.set_reach(Reach::new());
+    assert_eq!(net.count_behind("C").unwrap(), all);
+    net.separate("C", "S").unwrap();
+    assert_eq!(net.check().iter().map(|q| q.consumers).max(), Some(all));
 }

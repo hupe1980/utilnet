@@ -27,7 +27,7 @@ fn street(k2_near: bool) -> (Network, Reach) {
     net.add(Element::point("H1", Role::Consumer, "house", c(100.0, 30.0))).unwrap();
     net.add(Element::line("C9", "cable", vec![c(0.0, 0.0), c(0.0, -40.0)])).unwrap();
     let reach = Reach::new().object("cabinet", 2.0);
-    net.connect(&reach);
+    net.set_reach(reach.clone());
     (net, reach)
 }
 
@@ -55,10 +55,10 @@ fn an_id_the_check_does_not_ask_is_refused_and_nothing_is_recorded() {
         assert!(!err.to_string().contains(['\n', '\x1b']), "{err}");
     }
     assert!(net.accepted().is_empty());
-    // Before connect, no line end has been asked about.
+    // Inference needs no call: a fresh network asks about its line ends at once.
     let mut fresh = Network::new();
     fresh.add(Element::line("C9", "cable", vec![c(0.0, 0.0), c(0.0, -40.0)])).unwrap();
-    assert!(matches!(fresh.accept("loose-end:C9:end"), Err(Error::UnknownQuestion(_))));
+    fresh.accept("loose-end:C9:end").unwrap();
 }
 
 #[test]
@@ -75,10 +75,9 @@ fn reopening_asks_again_and_says_whether_anything_changed() {
 
 #[test]
 fn an_acceptance_outlives_its_cause_until_reopened() {
-    let (mut net, reach) = street(false);
+    let (mut net, _) = street(false);
     net.accept("loose-end:C9:end").unwrap();
     net.add(Element::point("H9", Role::Consumer, "house", c(0.0, -40.0))).unwrap();
-    net.connect(&reach);
     assert!(!asks(&net, "loose-end:C9:end"));
     assert_eq!(net.accepted(), ["loose-end:C9:end"]);
     assert!(net.reopen("loose-end:C9:end"));
@@ -104,7 +103,6 @@ fn accepted_and_asked_together_are_every_question() {
 fn answers_replayed_on_the_same_data_in_another_order_give_the_same_answers() {
     let (mut net, reach) = street(true);
     net.separate("C1", "K2").unwrap();
-    net.connect(&reach);
     net.set_open("K2", true).unwrap();
     for id in ids(&net) {
         net.accept(&id).unwrap();
@@ -123,7 +121,7 @@ fn answers_replayed_on_the_same_data_in_another_order_give_the_same_answers() {
     for (a, b) in net.separations() {
         again.separate(b, a).unwrap();
     }
-    again.connect(&reach);
+    again.set_reach(reach.clone());
     again.set_open("K2", true).unwrap();
     for id in net.accepted() {
         again.accept(id).unwrap();
@@ -139,13 +137,12 @@ fn answers_replayed_on_the_same_data_in_another_order_give_the_same_answers() {
 
 #[test]
 fn a_separated_join_goes_at_once_and_never_comes_back() {
-    let (mut net, reach) = street(false);
+    let (mut net, _) = street(false);
     assert_eq!(net.neighbours("C1").unwrap()[0].0, "K1");
     net.separate("K1", "C1").unwrap();
     assert!(net.neighbours("C1").unwrap().iter().all(|n| n.0 != "K1"));
     assert_eq!(net.separations(), [("C1", "K1")]);
     for _ in 0..2 {
-        net.connect(&reach);
         assert!(net.neighbours("C1").unwrap().iter().all(|n| n.0 != "K1"));
         assert!(asks(&net, "loose-end:C1:end"), "{:?}", ids(&net));
     }
@@ -153,10 +150,9 @@ fn a_separated_join_goes_at_once_and_never_comes_back() {
 
 #[test]
 fn with_one_candidate_ruled_out_the_end_joins_the_other_with_its_evidence() {
-    let (mut net, reach) = street(true);
+    let (mut net, _) = street(true);
     assert!(asks(&net, "several-candidates:C1:end"));
     net.separate("C1", "K2").unwrap();
-    net.connect(&reach);
     assert!(!asks(&net, "several-candidates:C1:end"));
     assert_eq!(
         net.neighbours("C1").unwrap()[0],
@@ -167,15 +163,13 @@ fn with_one_candidate_ruled_out_the_end_joins_the_other_with_its_evidence() {
 
 #[test]
 fn the_later_of_link_and_separate_wins() {
-    let (mut net, reach) = street(false);
+    let (mut net, _) = street(false);
     net.link("C9", "K2").unwrap();
     net.separate("C9", "K2").unwrap();
-    net.connect(&reach);
     assert!(net.neighbours("C9").unwrap().iter().all(|n| n.0 != "K2"));
     net.link("K2", "C9").unwrap();
     assert!(net.separations().is_empty());
-    net.connect(&reach);
-    assert!(net.neighbours("C9").unwrap().contains(&("K2", &Basis::Recorded)));
+    assert!(net.neighbours("C9").unwrap().contains(&("K2", &Basis::Recorded { by: None })));
 }
 
 #[test]
@@ -184,10 +178,8 @@ fn a_separated_pair_leaves_the_rest_of_a_joint() {
     for (id, to) in [("A", c(-10.0, 0.0)), ("B", c(10.0, 0.0)), ("C", c(0.0, 10.0))] {
         net.add(Element::line(id, "cable", vec![c(0.0, 0.0), to])).unwrap();
     }
-    net.connect(&Reach::new());
     assert_eq!(net.connections().len(), 3);
     net.separate("A", "B").unwrap();
-    net.connect(&Reach::new());
     let pairs: Vec<(String, String)> = net.connections().into_iter().map(|c| (c.a, c.b)).collect();
     assert_eq!(pairs, [("A".into(), "C".into()), ("B".into(), "C".into())]);
 }
@@ -199,15 +191,12 @@ fn separation_works_at_every_step_of_the_evidence() {
     net.add(Element::point("P", Role::Device, "joint", c(10.0, 0.0))).unwrap();
     net.add(Element::line("L", "cable", vec![c(0.0, 0.0), c(10.0, 0.0)])).unwrap();
     net.add(Element::line("M", "cable", vec![c(10.5, -20.0), c(10.5, 20.0)])).unwrap();
-    let reach = Reach::new().lines(0.75);
-    net.connect(&reach);
+    net.set_reach(Reach::new().lines(0.75));
     assert_eq!(net.neighbours("L").unwrap(), [("P", &Basis::Inferred(Evidence::Touch))]);
     net.separate("L", "P").unwrap();
-    net.connect(&reach);
     // With the point ruled out, the end stops 0.5 m beside cable M.
     assert_eq!(net.neighbours("L").unwrap(), [("M", &Basis::Inferred(Evidence::NearLine { metres: 0.5 }))]);
     net.separate("L", "M").unwrap();
-    net.connect(&reach);
     assert!(net.neighbours("L").unwrap().is_empty());
     assert!(asks(&net, "loose-end:L:end"));
 }
@@ -243,7 +232,7 @@ fn meshed(services: usize) -> Network {
         net.add(Element::line(format!("L{k}"), "service", vec![c(100.0, 0.0), at])).unwrap();
         net.add(Element::point(format!("H{k}"), Role::Consumer, "house", at)).unwrap();
     }
-    net.connect(&Reach::new());
+    net.set_reach(Reach::new());
     net
 }
 
@@ -294,4 +283,35 @@ fn an_accepted_several_sources_part_counts_as_fed() {
     net.reopen("loose-end:D:end");
     assert_eq!(loose(&net).consumers, 9);
     assert_eq!(net.check()[0].kind, QuestionKind::LooseEnd);
+}
+
+// Who recorded.
+
+#[test]
+fn a_link_says_who_recorded_it_and_the_later_link_wins() {
+    let (mut net, _) = street(false);
+    net.link_by("C9", "K2", "export").unwrap();
+    net.link_by("K2", "C9", "answer:ana").unwrap();
+    assert!(
+        net.neighbours("C9").unwrap().contains(&("K2", &Basis::Recorded { by: Some("answer:ana".into()) }))
+    );
+    net.link_by("C2", "H9x", "x").unwrap_err();
+
+    net.link_by("C9", "H1", "answer:ana").unwrap();
+    net.separate("C9", "H1").unwrap();
+    net.link("C9", "H1").unwrap();
+    assert!(net.neighbours("C9").unwrap().contains(&("H1", &Basis::Recorded { by: None })));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn who_recorded_survives_json() {
+    let (mut net, _) = street(false);
+    net.link_by("C9", "K2", "answer:ana").unwrap();
+    for link in net.connections() {
+        let json = serde_json::to_string(&link).unwrap();
+        assert_eq!(serde_json::from_str::<utilnet::Connection>(&json).unwrap(), link, "{json}");
+    }
+    let json = serde_json::to_string(&net.connections().into_iter().find(|l| l.b == "K2").unwrap()).unwrap();
+    assert!(json.contains(r#""by":"answer:ana""#), "{json}");
 }

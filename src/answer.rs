@@ -11,12 +11,11 @@ impl Network {
     /// (accepted ones included) is refused: replaying an answer to a question that no longer arises tells you so.
     ///
     /// ```
-    /// use utilnet::{Coord, Element, Network, Reach, Role};
+    /// use utilnet::{Coord, Element, Network, Role};
     ///
     /// let mut net = Network::new();
     /// net.add(Element::point("S1", Role::Source, "station", Coord::new(0.0, 0.0)))?;
     /// net.add(Element::line("C1", "cable", vec![Coord::new(0.0, 0.0), Coord::new(40.0, 0.0)]))?;
-    /// net.connect(&Reach::new());
     /// assert_eq!(net.check()[0].id, "loose-end:C1:end");
     ///
     /// net.accept("loose-end:C1:end")?;
@@ -44,12 +43,12 @@ impl Network {
         self.accepted.iter().map(String::as_str).collect()
     }
 
-    /// Records that two elements are not joined: the connection between them goes, recorded or inferred, and
-    /// [`connect`](Network::connect) never infers it again.
+    /// Records that two elements are not joined: the connection between them goes, recorded or inferred, and is never
+    /// inferred again.
     ///
-    /// The answer narrows the choice: run `connect` again, and a line end with one candidate left joins that one, with
-    /// its evidence; with none left it is a loose end. [`link`](Network::link) of the pair lifts the separation: the
-    /// later answer wins. Refused for unknown ids, an element with itself, and containers, as `link` is.
+    /// The answer narrows the choice: a line end with one candidate left joins that one, with its evidence; with none
+    /// left it is a loose end. [`link`](Network::link) of the pair lifts the separation: the later answer wins. Refused
+    /// for unknown ids, an element with itself, and containers, as `link` is.
     ///
     /// ```
     /// use utilnet::{Basis, Coord, Element, Evidence, Network, Reach, Role};
@@ -59,13 +58,11 @@ impl Network {
     /// net.add(Element::line("C1", "cable", vec![Coord::new(0.0, 0.0), Coord::new(50.0, 0.0)]))?;
     /// net.add(Element::point("K1", Role::Device, "cabinet", Coord::new(50.75, 1.0)))?;
     /// net.add(Element::point("K2", Role::Device, "cabinet", Coord::new(50.75, -1.0)))?;
-    /// let reach = Reach::new().object("cabinet", 2.0);
-    /// net.connect(&reach);
+    /// net.set_reach(Reach::new().object("cabinet", 2.0));
     /// let asked = |net: &Network, id: &str| net.check().iter().any(|q| q.id == id);
     /// assert!(asked(&net, "several-candidates:C1:end"));
     ///
     /// net.separate("C1", "K2")?;
-    /// net.connect(&reach);
     /// assert!(!asked(&net, "several-candidates:C1:end"));
     /// assert_eq!(net.neighbours("C1")?[0], ("K1", &Basis::Inferred(Evidence::NearObject { metres: 1.25 })));
     /// assert_eq!(net.separations(), [("C1", "K2")]);
@@ -98,7 +95,7 @@ impl Network {
     /// they are; parts, traces, questions and feeders follow at once.
     ///
     /// ```
-    /// use utilnet::{Coord, Element, Network, Reach, Role};
+    /// use utilnet::{Coord, Element, Network, Role};
     ///
     /// let mut net = Network::new();
     /// net.add(Element::point("S1", Role::Source, "station", Coord::new(0.0, 0.0)))?;
@@ -106,7 +103,6 @@ impl Network {
     /// net.add(Element::point("SW", Role::Device, "switch", Coord::new(50.0, 0.0)))?;
     /// net.add(Element::line("C2", "cable", vec![Coord::new(50.0, 0.0), Coord::new(100.0, 0.0)]))?;
     /// net.add(Element::point("S2", Role::Source, "station", Coord::new(100.0, 0.0)))?;
-    /// net.connect(&Reach::new());
     /// assert_eq!(net.check()[0].id, "several-sources:S1");
     ///
     /// net.set_open("SW", true)?;
@@ -116,7 +112,7 @@ impl Network {
     /// ```
     pub fn set_open(&mut self, id: &str, open: bool) -> Result<(), Error> {
         let i = self.index_of(id)?;
-        self.changed();
+        self.switched();
         self.elements[i].open = open;
         Ok(())
     }
