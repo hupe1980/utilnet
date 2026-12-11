@@ -6,8 +6,11 @@
 //! - **Connection and place are separate.** Two cables in one trench lie next to each other; they are not joined.
 //! - **Every connection says how it is known:** recorded in the source data, or inferred from the drawing with the
 //!   evidence and the distance. What cannot be inferred safely becomes a [`Question`].
+//! - **Questions come in the order worth answering:** the ones that leave the most consumers in doubt first.
+//! - **Answers are kept:** accept a question, keep two elements apart, open a switch; save them and replay them after
+//!   the next import.
 //! - **Tracing** answers which source feeds an element, by which path, and which consumers hang on it.
-//! - **Checks** find parts without a source, parts with several, and recorded lengths that cannot be right.
+//! - **Feeders** list what hangs together behind a source up to the open points, ready for a power-flow tool.
 //!
 //! ```
 //! use utilnet::{Coord, Element, Network, Reach, Role};
@@ -18,31 +21,79 @@
 //! net.add(Element::point("H1", Role::Consumer, "house", Coord::new(80.0, 0.0)))?;
 //!
 //! // A station is reached within 2 m of its point, a house only by touch.
-//! let questions = net.connect(&Reach::new().object("station", 2.0));
-//! assert!(questions.is_empty());
+//! net.connect(&Reach::new().object("station", 2.0));
+//! assert!(net.check().is_empty());
 //! assert_eq!(net.consumers_behind("C1")?, ["H1"]);
 //! assert_eq!(net.path_to_source("H1")?, Some(vec!["H1", "C1", "S1"]));
+//! assert!(net.feeders()[0].is_complete());
 //! # Ok::<(), utilnet::Error>(())
 //! ```
 //!
-//! Coordinates are in metres in a projected system, such as ETRS89 / UTM. The crate reads no files and does no I/O,
-//! so it runs anywhere Rust runs, the browser included.
+//! Every answer is the same whatever order the data arrive in, and the work stays proportional to the network:
+//! about 480,000 elements connect in about half a second.
+//!
+//! # The calls
+//!
+//! | Step | Call |
+//! |---|---|
+//! | Build | [`Network::add`] with [`Element::point`], [`Element::line`], [`Element::container`] |
+//! | Record | [`Network::link`] (connections the data state), [`Network::place`] (cable in duct in trench) |
+//! | Infer | [`Network::connect`] with a [`Reach`] per kind of object |
+//! | Ask | [`Network::check`]: every [`Question`], most consumers in doubt first |
+//! | Answer | [`Network::accept`], [`Network::separate`], [`Network::set_open`]; saved with [`Network::accepted`] and [`Network::separations`] |
+//! | Trace | [`Network::sources_of`], [`Network::path_to_source`], [`Network::consumers_behind`], [`Network::count_behind`] |
+//! | Hand on | [`Network::feeders`]: each [`Feeder`] with its sources, elements and open points |
+//!
+//! The [guide](https://hupe1980.github.io/utilnet/) explains the model, every question and the guarantees.
+//!
+//! # Coordinates and I/O
+//!
+//! Coordinates are metres in a projected system, such as ETRS89 / UTM. The crate reads no files and does no I/O, so it
+//! runs anywhere Rust runs, the browser included.
+//!
+//! # Feature flags
+//!
+//! - `serde`: `Serialize` and `Deserialize` for every public data type.
 
+#![doc(
+    html_logo_url = "https://hupe1980.github.io/utilnet/favicon.svg",
+    html_favicon_url = "https://hupe1980.github.io/utilnet/favicon.svg"
+)]
+
+mod answer;
 mod check;
 mod connect;
+mod feeder;
 mod geom;
+mod index;
 mod trace;
 
 pub use check::{Question, QuestionKind};
-pub use connect::{Basis, Evidence, Reach, TOUCH};
+pub use connect::{Basis, CANDIDATES, Evidence, Reach, TOUCH};
+pub use feeder::Feeder;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::sync::OnceLock;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-/// A position in metres.
+use index::Index;
+
+/// The README's and the site's examples, run as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+#[doc = include_str!("../site/includes/snippet-connect.md")]
+#[doc = include_str!("../site/includes/snippet-trace.md")]
+#[doc = include_str!("../site/content/docs/getting-started.md")]
+#[doc = include_str!("../site/content/docs/connections.md")]
+#[doc = include_str!("../site/content/docs/questions.md")]
+#[doc = include_str!("../site/content/docs/answers.md")]
+#[doc = include_str!("../site/content/docs/tracing-and-feeders.md")]
+struct DocumentedExamples;
+
+/// A position in metres, east and north, in a projected coordinate system.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Coord {
@@ -105,13 +156,26 @@ pub struct Element {
     /// An open point: a switch, fuse or valve that is open. Tracing reaches it and stops there.
     pub open: bool,
     /// The recorded length in metres, if the source states one.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
     pub length: Option<f64>,
+    /// The feeder the source data say the element belongs to, such as `Nord/3`: a second opinion that
+    /// [`check`](Network::check) compares with the trace. Ignored on sources, open elements and containers.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub feeder: Option<String>,
 }
 
 impl Element {
     /// A source, device or consumer at a point.
     pub fn point(id: impl Into<String>, role: Role, kind: impl Into<String>, at: Coord) -> Element {
-        Element { id: id.into(), role, kind: kind.into(), shape: Shape::Point(at), open: false, length: None }
+        Element {
+            id: id.into(),
+            role,
+            kind: kind.into(),
+            shape: Shape::Point(at),
+            open: false,
+            length: None,
+            feeder: None,
+        }
     }
 
     /// A line (cable, pipe, link) along these points.
@@ -123,6 +187,7 @@ impl Element {
             shape: Shape::Line(points),
             open: false,
             length: None,
+            feeder: None,
         }
     }
 
@@ -143,6 +208,12 @@ impl Element {
         self
     }
 
+    /// Sets the feeder the source data state for this element, such as a station and feeder number.
+    pub fn with_feeder(mut self, label: impl Into<String>) -> Element {
+        self.feeder = Some(label.into());
+        self
+    }
+
     /// The two ends of a line or container; `None` for a point.
     pub fn ends(&self) -> Option<[Coord; 2]> {
         match &self.shape {
@@ -156,7 +227,7 @@ impl Element {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Connection {
-    /// One element.
+    /// One element: the one whose id sorts first.
     pub a: String,
     /// The other.
     pub b: String,
@@ -177,28 +248,53 @@ pub enum Error {
     Shape(String),
     /// Containers hold lines; they are not joined.
     NotConnectable(String),
+    /// Only a container can hold something: this element is not one.
+    NotContainer(String),
     /// An element cannot be joined to itself or placed in itself.
     ToItself(String),
     /// Placing it there would make a container lie in itself.
     PlacementCycle(String, String),
+    /// The current [`check`](Network::check) asks no question with this id, accepted ones included: a typo, a
+    /// question asked before [`connect`](Network::connect), or one the data no longer raise.
+    UnknownQuestion(String),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::DuplicateId(id) => write!(f, "{id}: id given twice"),
-            Error::UnknownId(id) => write!(f, "{id}: no such element"),
-            Error::Shape(id) => write!(f, "{id}: shape does not fit the role"),
-            Error::NotConnectable(id) => write!(f, "{id}: a container holds lines and is not joined"),
-            Error::ToItself(id) => write!(f, "{id}: refers to itself"),
-            Error::PlacementCycle(inner, outer) => {
-                write!(f, "{inner} in {outer}: a container would lie in itself")
+            Error::DuplicateId(id) => write!(f, "{}: id given twice", Shown(id)),
+            Error::UnknownId(id) => write!(f, "{}: no such element", Shown(id)),
+            Error::Shape(id) => write!(f, "{}: shape does not fit the role", Shown(id)),
+            Error::NotConnectable(id) => {
+                write!(f, "{}: a container holds lines and is not joined", Shown(id))
             }
+            Error::NotContainer(id) => write!(f, "{}: not a container, so nothing can lie in it", Shown(id)),
+            Error::ToItself(id) => write!(f, "{}: refers to itself", Shown(id)),
+            Error::PlacementCycle(inner, outer) => {
+                write!(f, "{} in {}: a container would lie in itself", Shown(inner), Shown(outer))
+            }
+            Error::UnknownQuestion(id) => write!(f, "{}: no such question in the current check", Shown(id)),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+/// Text from the source data, with control characters escaped so that it cannot rewrite a terminal or forge a log line.
+pub(crate) struct Shown<'a>(pub(crate) &'a str);
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for c in self.0.chars() {
+            if c.is_control() {
+                write!(f, "{}", c.escape_default())?;
+            } else {
+                fmt::Write::write_char(f, c)?;
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Link {
@@ -218,6 +314,12 @@ pub struct Network {
     /// (inner, outer)
     pub(crate) placements: Vec<(usize, usize)>,
     pub(crate) questions: Vec<Question>,
+    /// The ids of accepted questions.
+    pub(crate) accepted: BTreeSet<String>,
+    /// Pairs (smaller index, larger index) answered as not joined.
+    pub(crate) apart: BTreeSet<(usize, usize)>,
+    /// The trace index of the current state, built on first use and dropped on every change.
+    cache: OnceLock<Index>,
 }
 
 impl Network {
@@ -241,6 +343,7 @@ impl Network {
         if !fits {
             return Err(Error::Shape(element.id));
         }
+        self.changed();
         self.by_id.insert(element.id.clone(), self.elements.len());
         self.elements.push(element);
         Ok(())
@@ -256,16 +359,37 @@ impl Network {
         self.elements.iter()
     }
 
-    pub(crate) fn index(&self, id: &str) -> Result<usize, Error> {
+    pub(crate) fn index_of(&self, id: &str) -> Result<usize, Error> {
         self.by_id.get(id).copied().ok_or_else(|| Error::UnknownId(id.to_string()))
     }
 
-    /// Records a connection the source data state, such as a cable that names the cabinet it ends in.
+    /// The trace index of the current state.
+    pub(crate) fn index(&self) -> &Index {
+        self.cache.get_or_init(|| Index::build(self))
+    }
+
+    /// Forgets everything derived from the current state.
+    pub(crate) fn changed(&mut self) {
+        self.cache.take();
+    }
+
+    /// Records a connection the source data state, such as a cable that names the cabinet it ends in, or an answer to
+    /// a [`Question`].
     ///
     /// A recorded connection is never replaced by an inferred one: [`connect`](Network::connect) leaves the end of a
-    /// line alone where a recorded connection already is.
+    /// line alone where a recorded connection already is. Linking a pair lifts its [separation](Network::separate):
+    /// the later answer wins.
     pub fn link(&mut self, a: &str, b: &str) -> Result<(), Error> {
-        let (i, j) = (self.index(a)?, self.index(b)?);
+        let (i, j) = self.pair(a, b)?;
+        self.changed();
+        self.apart.remove(&(i.min(j), i.max(j)));
+        self.join(i, j, Basis::Recorded);
+        Ok(())
+    }
+
+    /// Two different elements that can be joined.
+    pub(crate) fn pair(&self, a: &str, b: &str) -> Result<(usize, usize), Error> {
+        let (i, j) = (self.index_of(a)?, self.index_of(b)?);
         for k in [i, j] {
             if self.elements[k].role == Role::Container {
                 return Err(Error::NotConnectable(self.elements[k].id.clone()));
@@ -274,16 +398,27 @@ impl Network {
         if i == j {
             return Err(Error::ToItself(a.to_string()));
         }
-        self.join(i, j, Basis::Recorded);
-        Ok(())
+        Ok((i, j))
     }
 
-    /// Adds a connection, or makes an existing one recorded when this one is.
+    /// Removes the connection between a pair, if there is one.
+    pub(crate) fn unjoin(&mut self, a: usize, b: usize) {
+        let Some(k) = self.pairs.remove(&(a.min(b), a.max(b))) else { return };
+        self.links.swap_remove(k);
+        if let Some(moved) = self.links.get(k) {
+            self.pairs.insert((moved.a.min(moved.b), moved.a.max(moved.b)), k);
+        }
+    }
+
+    /// Adds a connection, or strengthens an existing one: a pair keeps the strongest basis it was given.
     pub(crate) fn join(&mut self, a: usize, b: usize, basis: Basis) {
         let key = (a.min(b), a.max(b));
         match self.pairs.get(&key) {
-            Some(&k) if basis == Basis::Recorded => self.links[k].basis = basis,
-            Some(_) => {}
+            Some(&k) => {
+                if basis.stronger_than(&self.links[k].basis) {
+                    self.links[k].basis = basis;
+                }
+            }
             None => {
                 self.pairs.insert(key, self.links.len());
                 self.links.push(Link { a, b, basis });
@@ -291,19 +426,25 @@ impl Network {
         }
     }
 
-    /// Every connection, recorded and inferred.
-    pub fn connections(&self) -> impl Iterator<Item = Connection> + '_ {
-        self.links.iter().map(|l| Connection {
-            a: self.elements[l.a].id.clone(),
-            b: self.elements[l.b].id.clone(),
-            basis: l.basis.clone(),
-        })
+    /// Every connection, recorded and inferred, sorted by the ids of its two elements.
+    pub fn connections(&self) -> Vec<Connection> {
+        let mut out: Vec<Connection> = self
+            .links
+            .iter()
+            .map(|l| {
+                let (a, b) = (&self.elements[l.a].id, &self.elements[l.b].id);
+                let (a, b) = if a <= b { (a, b) } else { (b, a) };
+                Connection { a: a.clone(), b: b.clone(), basis: l.basis.clone() }
+            })
+            .collect();
+        out.sort_by(|x, y| (&x.a, &x.b).cmp(&(&y.a, &y.b)));
+        out
     }
 
-    /// The elements joined to this one, with how each connection is known.
+    /// The elements joined to this one, by id, with how each connection is known.
     pub fn neighbours(&self, id: &str) -> Result<Vec<(&str, &Basis)>, Error> {
-        let i = self.index(id)?;
-        Ok(self
+        let i = self.index_of(id)?;
+        let mut out: Vec<(&str, &Basis)> = self
             .links
             .iter()
             .filter_map(|l| match (l.a == i, l.b == i) {
@@ -311,19 +452,21 @@ impl Network {
                 (_, true) => Some((self.elements[l.a].id.as_str(), &l.basis)),
                 _ => None,
             })
-            .collect())
+            .collect();
+        out.sort_by(|x, y| x.0.cmp(y.0));
+        Ok(out)
     }
 
     /// Records that `inner` lies in `outer`: a cable in a duct, a duct in a trench or in a larger duct.
     ///
     /// A line may lie in several containers one after the other along its way.
     pub fn place(&mut self, inner: &str, outer: &str) -> Result<(), Error> {
-        let (i, o) = (self.index(inner)?, self.index(outer)?);
+        let (i, o) = (self.index_of(inner)?, self.index_of(outer)?);
         if i == o {
             return Err(Error::ToItself(inner.to_string()));
         }
         if self.elements[o].role != Role::Container {
-            return Err(Error::Shape(outer.to_string()));
+            return Err(Error::NotContainer(outer.to_string()));
         }
         if self.within_indices(o).contains(&i) {
             return Err(Error::PlacementCycle(inner.to_string(), outer.to_string()));
@@ -334,35 +477,45 @@ impl Network {
         Ok(())
     }
 
-    /// What lies directly in a container.
+    /// What lies directly in a container, by id.
     pub fn contents(&self, outer: &str) -> Result<Vec<&str>, Error> {
-        let o = self.index(outer)?;
-        Ok(self.placements.iter().filter(|p| p.1 == o).map(|p| self.elements[p.0].id.as_str()).collect())
+        let o = self.index_of(outer)?;
+        let mut out: Vec<&str> =
+            self.placements.iter().filter(|p| p.1 == o).map(|p| self.elements[p.0].id.as_str()).collect();
+        out.sort_unstable();
+        Ok(out)
     }
 
-    /// Every container an element lies in, directly or through others: the duct, then the trench around it.
+    /// Every container an element lies in, directly or through others, nearest first: the duct, then the trench around
+    /// it.
     pub fn within(&self, inner: &str) -> Result<Vec<&str>, Error> {
-        let i = self.index(inner)?;
+        let i = self.index_of(inner)?;
         Ok(self.within_indices(i).into_iter().map(|k| self.elements[k].id.as_str()).collect())
     }
 
+    /// Breadth first outwards, each ring sorted by id.
     fn within_indices(&self, i: usize) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
-        let mut todo = vec![i];
-        while let Some(k) = todo.pop() {
-            for &(inner, outer) in &self.placements {
-                if inner == k && !out.contains(&outer) {
-                    out.push(outer);
-                    todo.push(outer);
+        let mut ring = vec![i];
+        while !ring.is_empty() {
+            let mut next: Vec<usize> = Vec::new();
+            for &k in &ring {
+                for &(inner, outer) in &self.placements {
+                    if inner == k && !out.contains(&outer) && !next.contains(&outer) {
+                        next.push(outer);
+                    }
                 }
             }
+            next.sort_by(|a, b| self.elements[*a].id.cmp(&self.elements[*b].id));
+            out.extend_from_slice(&next);
+            ring = next;
         }
         out
     }
 }
 
 /// Coordinates beyond 100,000 km are not metres of any projected system on Earth.
-const LIMIT: f64 = 1e8;
+pub(crate) const LIMIT: f64 = 1e8;
 
 fn finite(c: Coord) -> bool {
     c.x.abs() <= LIMIT && c.y.abs() <= LIMIT

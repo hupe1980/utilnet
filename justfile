@@ -4,12 +4,13 @@ export RUSTFLAGS := "-D warnings"
 default: ci
 
 # Everything CI gates on, runnable locally.
-ci: test lint wasm deny msrv package
+ci: test lint wasm deny msrv package site-build
 
 test:
     cargo test --all-features
     cargo test
     cargo run --release --example street -- 2000
+    cargo run --example check
 
 lint:
     cargo fmt --all -- --check
@@ -27,3 +28,11 @@ msrv:
 
 package:
     cargo package --allow-dirty
+
+# The documentation site, served with live reload.
+site:
+    zola --root site serve
+
+# The site built with its internal links checked, as CI and the Pages workflow build it.
+site-build:
+    zola --root site build

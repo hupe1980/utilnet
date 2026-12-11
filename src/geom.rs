@@ -60,7 +60,7 @@ impl Grid {
         }
     }
 
-    /// The values filed within `radius` of `c`, with repeats, as candidates to measure.
+    /// The values filed within `radius` of `c`, each once and sorted, as candidates to measure.
     pub(crate) fn candidates(&self, c: Coord, radius: f64) -> Vec<usize> {
         let (cx, cy) = self.key(c);
         let rings = (radius / self.cell).ceil() as i64;

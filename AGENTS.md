@@ -6,13 +6,17 @@ A network model for utilities in any sector. One crate, no required dependency.
 |---|---|
 | `src/lib.rs` | elements, roles, shapes, connections, placement, errors |
 | `src/connect.rs` | inferring connections at line ends; `Reach`, `Basis`, `Evidence` |
+| `src/index.rs` | what tracing, checks and feeders read: ranks, parts, groups, dominator tree; built once per state |
 | `src/trace.rs` | sources, paths, consumers behind |
-| `src/check.rs` | questions and the checks |
+| `src/check.rs` | questions and the checks, worked out once per state |
+| `src/answer.rs` | answers: accept, separate, set open |
+| `src/feeder.rs` | feeders between sources and open points |
 | `src/geom.rs` | distances and the grid |
-| `tests/network.rs` | invented networks, one per behaviour |
-| `examples/street.rs` | a large invented network, timed |
+| `tests/` | invented networks: one per behaviour (`network`, `feeders`, `answers`), any order (`order`), hostile input (`hostile`) |
+| `examples/` | `check` (a small street, its questions and feeders), `street` (a large network, timed) |
+| `site/` | the guide (Zola); its Rust blocks and the README's run as doctests |
 
-`just ci` runs everything CI runs.
+`just ci` runs everything CI runs; `just site` serves the guide.
 
 ## Rules
 
@@ -21,5 +25,6 @@ A network model for utilities in any sector. One crate, no required dependency.
 2. **Every connection says how it is known.** Recorded beats inferred; an inference carries its evidence.
 3. **No guesses.** Several candidates or none is a question with a stable id.
 4. **Connection and place stay apart.**
-5. **No I/O**, builds for `wasm32-unknown-unknown`.
-6. **Never commit real network data.** Tests use invented networks.
+5. **Same answer in any order.** Every list and id is ordered by element id, never by insertion or hash order.
+6. **No I/O**, builds for `wasm32-unknown-unknown`.
+7. **Never commit real network data.** Tests use invented networks.

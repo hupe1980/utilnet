@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#14161a"/>
+  <rect x="80" y="86" width="96" height="96" rx="21" fill="#0f766e"/>
+  <g stroke="#fff" stroke-width="7" stroke-linecap="round" fill="none"><path d="M104 134h48M128 134v24"/></g>
+  <rect x="95" y="123.5" width="21" height="21" rx="4.5" fill="#fff"/>
+  <circle cx="152" cy="134" r="9" fill="#fff"/>
+  <circle cx="128" cy="158" r="9" fill="#fff"/>
+  <text x="200" y="160" font-family="Helvetica, Arial, sans-serif" font-size="84" font-weight="700" fill="#fbfbfa">utilnet</text>
+  <text x="80" y="300" font-family="Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#fbfbfa">What is joined to what in a utility network</text>
+  <text x="80" y="372" font-family="Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#2dd4bf">— and how you know it, in Rust</text>
+  <text x="80" y="470" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#a1a1aa">connections with evidence · questions, not guesses · tracing · feeders</text>
+  <text x="80" y="520" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#a1a1aa">electricity · fibre · gas · water · heat · no I/O · WebAssembly</text>
+</svg>

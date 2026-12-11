@@ -1,0 +1,297 @@
+//! Answers: accepted questions, separated pairs and open points, kept across changes and replayed.
+
+use utilnet::{Basis, Coord, Element, Error, Evidence, Network, QuestionKind, Reach, Role};
+
+fn c(x: f64, y: f64) -> Coord {
+    Coord::new(x, y)
+}
+
+fn ids(net: &Network) -> Vec<String> {
+    net.check().into_iter().map(|q| q.id).collect()
+}
+
+fn asks(net: &Network, id: &str) -> bool {
+    net.check().iter().any(|q| q.id == id)
+}
+
+/// A station, a cable to cabinet K1 that stops 1.5 m short of it, a second cabinet K2 that may or may not be in reach,
+/// a house behind K1, and a cable C9 that ends nowhere.
+fn street(k2_near: bool) -> (Network, Reach) {
+    let mut net = Network::new();
+    net.add(Element::point("S1", Role::Source, "station", c(0.0, 0.0))).unwrap();
+    net.add(Element::line("C1", "cable", vec![c(0.0, 0.0), c(98.5, 0.0)])).unwrap();
+    net.add(Element::point("K1", Role::Device, "cabinet", c(100.0, 0.0))).unwrap();
+    let k2 = if k2_near { c(98.5, 1.0) } else { c(300.0, 0.0) };
+    net.add(Element::point("K2", Role::Device, "cabinet", k2)).unwrap();
+    net.add(Element::line("C2", "cable", vec![c(100.0, 0.0), c(100.0, 30.0)])).unwrap();
+    net.add(Element::point("H1", Role::Consumer, "house", c(100.0, 30.0))).unwrap();
+    net.add(Element::line("C9", "cable", vec![c(0.0, 0.0), c(0.0, -40.0)])).unwrap();
+    let reach = Reach::new().object("cabinet", 2.0);
+    net.connect(&reach);
+    (net, reach)
+}
+
+// Accept.
+
+#[test]
+fn an_accepted_question_is_no_longer_asked_and_the_others_keep_their_consumers() {
+    let (mut net, _) = street(false);
+    let before = net.check();
+    assert!(asks(&net, "loose-end:C9:end"));
+    net.accept("loose-end:C9:end").unwrap();
+    let after = net.check();
+    assert!(!asks(&net, "loose-end:C9:end"));
+    assert_eq!(net.accepted(), ["loose-end:C9:end"]);
+    let kept: Vec<_> = before.into_iter().filter(|q| q.id != "loose-end:C9:end").collect();
+    assert_eq!(after, kept);
+}
+
+#[test]
+fn an_id_the_check_does_not_ask_is_refused_and_nothing_is_recorded() {
+    let (mut net, _) = street(false);
+    for id in ["loose-end:C9:start", "loose-end:C99:end", "", "loose-end:C9:end\n\x1b[2J"] {
+        let err = net.accept(id).unwrap_err();
+        assert_eq!(err, Error::UnknownQuestion(id.to_string()));
+        assert!(!err.to_string().contains(['\n', '\x1b']), "{err}");
+    }
+    assert!(net.accepted().is_empty());
+    // Before connect, no line end has been asked about.
+    let mut fresh = Network::new();
+    fresh.add(Element::line("C9", "cable", vec![c(0.0, 0.0), c(0.0, -40.0)])).unwrap();
+    assert!(matches!(fresh.accept("loose-end:C9:end"), Err(Error::UnknownQuestion(_))));
+}
+
+#[test]
+fn reopening_asks_again_and_says_whether_anything_changed() {
+    let (mut net, _) = street(false);
+    net.accept("loose-end:C9:end").unwrap();
+    net.accept("loose-end:C9:end").unwrap();
+    assert_eq!(net.accepted(), ["loose-end:C9:end"]);
+    assert!(net.reopen("loose-end:C9:end"));
+    assert!(!net.reopen("loose-end:C9:end"));
+    assert!(asks(&net, "loose-end:C9:end"));
+    assert!(net.accepted().is_empty());
+}
+
+#[test]
+fn an_acceptance_outlives_its_cause_until_reopened() {
+    let (mut net, reach) = street(false);
+    net.accept("loose-end:C9:end").unwrap();
+    net.add(Element::point("H9", Role::Consumer, "house", c(0.0, -40.0))).unwrap();
+    net.connect(&reach);
+    assert!(!asks(&net, "loose-end:C9:end"));
+    assert_eq!(net.accepted(), ["loose-end:C9:end"]);
+    assert!(net.reopen("loose-end:C9:end"));
+    assert!(!asks(&net, "loose-end:C9:end"), "the cause is gone");
+}
+
+#[test]
+fn accepted_and_asked_together_are_every_question() {
+    let (mut net, _) = street(false);
+    let mut all = ids(&net);
+    assert!(all.len() >= 2, "{all:?}");
+    for id in all.iter().step_by(2) {
+        net.accept(id).unwrap();
+    }
+    let mut seen = ids(&net);
+    seen.extend(net.accepted().into_iter().map(String::from));
+    seen.sort();
+    all.sort();
+    assert_eq!(seen, all);
+}
+
+#[test]
+fn answers_replayed_on_the_same_data_in_another_order_give_the_same_answers() {
+    let (mut net, reach) = street(true);
+    net.separate("C1", "K2").unwrap();
+    net.connect(&reach);
+    net.set_open("K2", true).unwrap();
+    for id in ids(&net) {
+        net.accept(&id).unwrap();
+    }
+    assert!(net.check().is_empty());
+
+    let mut elements: Vec<Element> = net.elements().cloned().collect();
+    for e in &mut elements {
+        e.open = false;
+    }
+    elements.reverse();
+    let mut again = Network::new();
+    for e in elements {
+        again.add(e).unwrap();
+    }
+    for (a, b) in net.separations() {
+        again.separate(b, a).unwrap();
+    }
+    again.connect(&reach);
+    again.set_open("K2", true).unwrap();
+    for id in net.accepted() {
+        again.accept(id).unwrap();
+    }
+    assert_eq!(again.connections(), net.connections());
+    assert_eq!(again.check(), net.check());
+    assert_eq!(again.feeders(), net.feeders());
+    assert_eq!(again.accepted(), net.accepted());
+    assert_eq!(again.separations(), net.separations());
+}
+
+// Separate.
+
+#[test]
+fn a_separated_join_goes_at_once_and_never_comes_back() {
+    let (mut net, reach) = street(false);
+    assert_eq!(net.neighbours("C1").unwrap()[0].0, "K1");
+    net.separate("K1", "C1").unwrap();
+    assert!(net.neighbours("C1").unwrap().iter().all(|n| n.0 != "K1"));
+    assert_eq!(net.separations(), [("C1", "K1")]);
+    for _ in 0..2 {
+        net.connect(&reach);
+        assert!(net.neighbours("C1").unwrap().iter().all(|n| n.0 != "K1"));
+        assert!(asks(&net, "loose-end:C1:end"), "{:?}", ids(&net));
+    }
+}
+
+#[test]
+fn with_one_candidate_ruled_out_the_end_joins_the_other_with_its_evidence() {
+    let (mut net, reach) = street(true);
+    assert!(asks(&net, "several-candidates:C1:end"));
+    net.separate("C1", "K2").unwrap();
+    net.connect(&reach);
+    assert!(!asks(&net, "several-candidates:C1:end"));
+    assert_eq!(
+        net.neighbours("C1").unwrap()[0],
+        ("K1", &Basis::Inferred(Evidence::NearObject { metres: 1.5 }))
+    );
+    assert_eq!(net.consumers_behind("C1").unwrap(), ["H1"]);
+}
+
+#[test]
+fn the_later_of_link_and_separate_wins() {
+    let (mut net, reach) = street(false);
+    net.link("C9", "K2").unwrap();
+    net.separate("C9", "K2").unwrap();
+    net.connect(&reach);
+    assert!(net.neighbours("C9").unwrap().iter().all(|n| n.0 != "K2"));
+    net.link("K2", "C9").unwrap();
+    assert!(net.separations().is_empty());
+    net.connect(&reach);
+    assert!(net.neighbours("C9").unwrap().contains(&("K2", &Basis::Recorded)));
+}
+
+#[test]
+fn a_separated_pair_leaves_the_rest_of_a_joint() {
+    let mut net = Network::new();
+    for (id, to) in [("A", c(-10.0, 0.0)), ("B", c(10.0, 0.0)), ("C", c(0.0, 10.0))] {
+        net.add(Element::line(id, "cable", vec![c(0.0, 0.0), to])).unwrap();
+    }
+    net.connect(&Reach::new());
+    assert_eq!(net.connections().len(), 3);
+    net.separate("A", "B").unwrap();
+    net.connect(&Reach::new());
+    let pairs: Vec<(String, String)> = net.connections().into_iter().map(|c| (c.a, c.b)).collect();
+    assert_eq!(pairs, [("A".into(), "C".into()), ("B".into(), "C".into())]);
+}
+
+#[test]
+fn separation_works_at_every_step_of_the_evidence() {
+    // Touch: an end on a point, and the end with every candidate ruled out is a loose end.
+    let mut net = Network::new();
+    net.add(Element::point("P", Role::Device, "joint", c(10.0, 0.0))).unwrap();
+    net.add(Element::line("L", "cable", vec![c(0.0, 0.0), c(10.0, 0.0)])).unwrap();
+    net.add(Element::line("M", "cable", vec![c(10.5, -20.0), c(10.5, 20.0)])).unwrap();
+    let reach = Reach::new().lines(0.75);
+    net.connect(&reach);
+    assert_eq!(net.neighbours("L").unwrap(), [("P", &Basis::Inferred(Evidence::Touch))]);
+    net.separate("L", "P").unwrap();
+    net.connect(&reach);
+    // With the point ruled out, the end stops 0.5 m beside cable M.
+    assert_eq!(net.neighbours("L").unwrap(), [("M", &Basis::Inferred(Evidence::NearLine { metres: 0.5 }))]);
+    net.separate("L", "M").unwrap();
+    net.connect(&reach);
+    assert!(net.neighbours("L").unwrap().is_empty());
+    assert!(asks(&net, "loose-end:L:end"));
+}
+
+#[test]
+fn separation_is_refused_as_linking_is_and_needs_no_join() {
+    let (mut net, _) = street(false);
+    net.add(Element::container("D", "duct", vec![c(0.0, 0.0), c(50.0, 0.0)])).unwrap();
+    assert_eq!(net.separate("C1", "X"), Err(Error::UnknownId("X".into())));
+    assert_eq!(net.separate("C1", "C1"), Err(Error::ToItself("C1".into())));
+    assert_eq!(net.separate("C1", "D"), Err(Error::NotConnectable("D".into())));
+    let before = net.connections();
+    net.separate("H1", "C9").unwrap();
+    assert_eq!(net.connections(), before);
+    assert_eq!(net.separations(), [("C9", "H1")]);
+}
+
+// Set open.
+
+/// Two stations joined through switch SW; `services` houses hang on the joint K, and cable D ends loose.
+fn meshed(services: usize) -> Network {
+    let mut net = Network::new();
+    net.add(Element::point("S1", Role::Source, "station", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("S2", Role::Source, "station", c(300.0, 0.0))).unwrap();
+    net.add(Element::point("K", Role::Device, "joint", c(100.0, 0.0))).unwrap();
+    net.add(Element::point("SW", Role::Device, "switch", c(200.0, 0.0))).unwrap();
+    net.add(Element::line("C1", "cable", vec![c(0.0, 0.0), c(100.0, 0.0)])).unwrap();
+    net.add(Element::line("C2", "cable", vec![c(100.0, 0.0), c(200.0, 0.0)])).unwrap();
+    net.add(Element::line("C3", "cable", vec![c(200.0, 0.0), c(300.0, 0.0)])).unwrap();
+    net.add(Element::line("D", "cable", vec![c(100.0, 0.0), c(100.0, -50.0)])).unwrap();
+    for k in 1..=services {
+        let at = c(50.0 + 10.0 * k as f64, 50.0);
+        net.add(Element::line(format!("L{k}"), "service", vec![c(100.0, 0.0), at])).unwrap();
+        net.add(Element::point(format!("H{k}"), Role::Consumer, "house", at)).unwrap();
+    }
+    net.connect(&Reach::new());
+    net
+}
+
+#[test]
+fn opening_the_switch_between_two_stations_answers_several_sources() {
+    let mut net = meshed(2);
+    net.accept("loose-end:D:end").unwrap();
+    assert_eq!(ids(&net), ["several-sources:S1"]);
+    assert_eq!(net.feeders().len(), 1);
+    net.set_open("SW", true).unwrap();
+    assert!(net.check().is_empty());
+    let feeders = net.feeders();
+    assert_eq!(feeders.len(), 2);
+    assert!(feeders.iter().all(|f| f.open_points == ["SW"] && f.is_complete()), "{feeders:?}");
+    assert_eq!(net.connections().len(), meshed(2).connections().len(), "connections stay");
+
+    net.set_open("SW", false).unwrap();
+    assert_eq!(ids(&net), ["several-sources:S1"]);
+    assert_eq!(net.set_open("SW9", true), Err(Error::UnknownId("SW9".into())));
+}
+
+#[test]
+fn a_source_set_open_stays_a_source() {
+    let mut net = meshed(1);
+    net.set_open("S2", true).unwrap();
+    assert!(!asks(&net, "several-sources:S1"));
+    assert_eq!(net.sources_of("C3").unwrap(), ["S1", "S2"]);
+}
+
+// A meshed part is fed.
+
+#[test]
+fn an_accepted_several_sources_part_counts_as_fed() {
+    let mut net = meshed(9);
+    let loose = |net: &Network| net.check().into_iter().find(|q| q.id == "loose-end:D:end").unwrap();
+    assert_eq!(loose(&net).consumers, 9);
+    net.accept("several-sources:S1").unwrap();
+    assert_eq!(loose(&net).consumers, 0);
+    assert!(!net.feeders()[0].is_complete());
+
+    net.accept("loose-end:D:end").unwrap();
+    let feeders = net.feeders();
+    assert_eq!(feeders.len(), 1);
+    assert_eq!(feeders[0].sources, ["S1", "S2"]);
+    assert!(feeders[0].is_complete());
+
+    net.reopen("several-sources:S1");
+    net.reopen("loose-end:D:end");
+    assert_eq!(loose(&net).consumers, 9);
+    assert_eq!(net.check()[0].kind, QuestionKind::LooseEnd);
+}

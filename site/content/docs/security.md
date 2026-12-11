@@ -1,0 +1,32 @@
++++
+title = "Security"
+description = "The threats to a network model fed with data from elsewhere, and how utilnet answers each."
+weight = 60
+
+[extra]
+search_title = "Security of a network model fed with untrusted GIS data"
++++
+
+utilnet works on data from elsewhere: exports, other teams' GIS, files of unknown origin. A panic, an endless loop, or
+time and memory out of proportion to the input is a bug.
+
+| Threat | Answer |
+|---|---|
+| A wrong join that looks right | no guesses: several candidates or none is a question; a crossing is not a joint |
+| An inference replacing what the data state | recorded connections are never replaced |
+| Answers that change with the order of the data | every answer is ordered by id; the strongest evidence of a pair wins; shuffled inputs are tested |
+| Question ids that drift between imports | ids are built from your ids alone; part ids from the smallest id |
+| A question hidden by an acceptance nobody sees | `accepted()` lists every acceptance; accepted and asked together are every question |
+| A forged or stale answer replayed | `accept` refuses ids the current check does not ask, naming them escaped |
+| A wrong join coming back on the next import | a separated pair is never inferred at any step; the later of `link` and `separate` wins |
+| Replaying thousands of answers | questions are worked out once per state; 10,000 acceptances are tested against a time bound |
+| One long line exhausting memory | the grid adapts its cell; a line across the whole plane is tested |
+| Stacked duplicate points or crowded ends | at most eight candidates per question; more than eight meeting ends is a question, not a joint |
+| NaN, infinite or huge coordinates and reaches | coordinates beyond 100,000 km or not finite are refused; reach is clamped, NaN is zero |
+| Quadratic tracing | one index per state of the network, a dominator tree; `count_behind` in constant time |
+| Ids that rewrite a terminal or forge a log line | control characters are escaped in every message |
+| Real network data in the repository | tests use invented networks only |
+
+utilnet does no I/O, has no required dependency and builds for WebAssembly. Report vulnerabilities privately through
+[GitHub security advisories](https://github.com/hupe1980/utilnet/security/advisories/new). Do not attach real network
+data to public issues: an invented example that shows the problem is enough.

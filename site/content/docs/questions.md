@@ -1,0 +1,95 @@
++++
+title = "Questions"
+description = "What utilnet cannot settle from the data, with stable ids, sorted by the consumers each leaves in doubt."
+weight = 30
+
+[extra]
+search_title = "Questions: loose ends, several candidates, parts and mixed feeders"
++++
+
+utilnet never guesses. What the data leave open is a `Question`: an id that stays the same however the data are
+ordered, a kind, the elements concerned, a position if it is about one place, and the number of consumers it leaves in
+doubt.
+
+```rust
+use utilnet::Network;
+
+fn print_questions(net: &Network) {
+    for q in net.check() {
+        println!("{:>4}  {q}", q.consumers);
+    }
+}
+```
+
+`check()` returns every question in one list: from inference, from the parts of the network, from recorded lengths
+and from stated feeders. The ones that leave the most consumers in doubt come first, then by id. Answer from the top:
+[Answers](@/docs/answers.md) shows which call answers which kind.
+
+## The kinds
+
+| Id | Means | Elements |
+|---|---|---|
+| `loose-end:<line>:start` | this end of the line joins nothing | the line |
+| `several-candidates:<line>:end` | this end could join several; nothing is joined | the line, then up to eight candidates nearest first |
+| `no-source:<smallest id>` | no source feeds this part | every element of the part, by id |
+| `several-sources:<smallest source>` | several sources feed this part with no open point between them | the sources, by id |
+| `shorter-than-ends:<line>` | the recorded length is shorter than the straight distance between its ends | the line |
+| `mixed-feeders:<feeder id>` | the elements of one feeder state different feeders | the elements against the majority, by id |
+
+Many loose ends are plain ends of a cable: the question is whether something belongs there.
+
+## Consumers in doubt
+
+| Question | Counts |
+|---|---|
+| inference (loose end, several candidates) | the consumers of the parts its elements touch, when no source or several sources feed them |
+| no source, several sources | the consumers of the part |
+| mixed feeders | the consumers behind the elements that disagree, each once |
+| length | none |
+
+A loose end in a part fed by exactly one source counts zero: whatever the answer, the consumers keep their source. A
+part whose several-sources question is [accepted](@/docs/answers.md#a-meshed-part) counts as fed.
+
+## Stated feeders, a second opinion
+
+Your GIS may state, per element, which feeder it belongs to. Give it with `with_feeder`. utilnet compares it with the
+feeder it finds:
+
+```rust
+use utilnet::{Coord, Element, Network, QuestionKind, Reach, Role};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    net.add(Element::point("S1", Role::Source, "station", Coord::new(0.0, 0.0)))?;
+    for (i, label) in ["A", "A", "B", "A"].iter().enumerate() {
+        let (x0, x1) = (i as f64 * 30.0, (i + 1) as f64 * 30.0);
+        let line = Element::line(format!("C{i}"), "cable", vec![Coord::new(x0, 0.0), Coord::new(x1, 0.0)]);
+        net.add(line.with_feeder(*label))?;
+    }
+    net.add(Element::point("H1", Role::Consumer, "house", Coord::new(120.0, 0.0)))?;
+    net.connect(&Reach::new());
+
+    let q = &net.check()[0];
+    assert_eq!(q.id, "mixed-feeders:C0");
+    assert_eq!(q.kind, QuestionKind::MixedFeeders { labels: vec![("A".into(), 3), ("B".into(), 1)] });
+    assert_eq!(q.elements, ["C2"]);
+    assert_eq!(q.consumers, 1); // H1 hangs on C2
+    Ok(())
+}
+```
+
+With no single most common label, every labelled element is named. Labels on sources, open points and containers are
+not compared: a station feeds several feeders, and an open point bounds two. This is the check the ArcGIS Utility
+Network makes for an inconsistent subnetwork name.
+
+## Stable ids
+
+An id is built from the ids of your data and nothing else: no counter, no position in a list. The same data, in any
+order, give the same ids. [Accept](@/docs/answers.md) a question by its id, save the id, and replay it after the next
+import.
+
+## Printing
+
+`Display` writes one line per question, such as
+`several-candidates:C1:end: C1 could join K1 or K2`. Control characters in ids are escaped, so an id from a hostile
+file cannot rewrite a terminal or forge a log line. With the `serde` feature, questions serialise as they are.

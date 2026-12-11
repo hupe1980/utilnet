@@ -1,7 +1,9 @@
-//! An invented street per 100 m: a cable along it, a cabinet at each end, a house connection every 10 m.
+//! An invented street per 100 m: a cable along it, a cabinet at each end, a house connection every 10 m. In every
+//! other street the last house is drawn half a metre beyond its service cable, as exports do.
 //!
-//! `cargo run --release --example street -- 20000` builds 20,000 streets (about 400,000 elements), connects and checks
-//! them, and prints the time each step takes.
+//! `cargo run --release --example street -- 22000` builds 22,000 streets (484,001 elements), connects and checks them,
+//! accepts every question as a reviewer replaying saved answers would, splits them into feeders, asks for the houses
+//! behind every element, and prints the time each step takes.
 
 use std::time::Instant;
 
@@ -24,7 +26,13 @@ fn main() -> Result<(), utilnet::Error> {
         ))?;
         for h in 1..10 {
             let x = h as f64 * 10.0;
-            net.add(Element::point(format!("H{s}.{h}"), Role::Consumer, "house", Coord::new(x, y + 15.0)))?;
+            let off = if h == 9 && s % 2 == 1 { 0.5 } else { 0.0 };
+            net.add(Element::point(
+                format!("H{s}.{h}"),
+                Role::Consumer,
+                "house",
+                Coord::new(x, y + 15.0 + off),
+            ))?;
             net.add(Element::line(
                 format!("C{s}.{h}"),
                 "NAYY 4x35",
@@ -44,25 +52,49 @@ fn main() -> Result<(), utilnet::Error> {
     let built = start.elapsed();
 
     let start = Instant::now();
-    let questions = net.connect(&Reach::new().object("cabinet", 1.0).lines(0.5));
+    net.connect(&Reach::new().object("cabinet", 1.0).lines(0.5));
     let connected = start.elapsed();
 
     let start = Instant::now();
-    let check = net.check();
+    let questions = net.check();
     let checked = start.elapsed();
 
+    // Saved answers, replayed: one call per question, then the check is empty.
+    let saved: Vec<String> = questions.iter().map(|q| q.id.clone()).collect();
     let start = Instant::now();
-    let behind = net.consumers_behind("C0")?.len();
+    for id in &saved {
+        net.accept(id)?;
+    }
+    let open = net.check().len();
+    let answered = start.elapsed();
+
+    let start = Instant::now();
+    let feeders = net.feeders();
+    let split = start.elapsed();
+
+    // How many houses hang on each element: the colour of a map. Every answer reads one index.
+    let start = Instant::now();
+    let ids: Vec<String> = net.elements().map(|e| e.id.clone()).collect();
+    let mut behind = 0;
+    for id in &ids {
+        behind += net.count_behind(id)?;
+    }
     let traced = start.elapsed();
 
-    println!("{} elements, {} connections", net.elements().count(), net.connections().count());
-    println!("built in {built:?}, connected in {connected:?} ({} questions)", questions.len());
+    println!("{} elements, {} connections", net.elements().count(), net.connections().len());
     println!(
-        "checked in {checked:?} ({} questions), traced in {traced:?} ({behind} houses behind C0)",
-        check.len()
+        "built in {built:?}, connected in {connected:?}, checked in {checked:?} ({} questions)",
+        questions.len()
     );
+    println!("{} answers replayed and checked again in {answered:?} ({open} questions left)", saved.len());
+    println!("{} feeders in {split:?}", feeders.len());
+    println!("consumers behind every element counted in {traced:?} ({behind} in all)");
+    let start = Instant::now();
+    let listed = net.consumers_behind("C0")?.len();
+    println!("listed the {listed} houses behind the first street's cable in {:?}", start.elapsed());
     for q in questions.iter().take(3) {
         println!("{q}");
     }
+    assert_eq!(open, 0);
     Ok(())
 }

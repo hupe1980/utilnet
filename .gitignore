@@ -1,5 +1,8 @@
 /target/
 
+# The built documentation site.
+/site/public/
+
 # Internal design notes and feature specifications: local only, like every sibling.
 /concepts/
 /specs/

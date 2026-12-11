@@ -1,16 +1,17 @@
 [package]
 name = "utilnet"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "A network model for utilities in any sector: connections with how they are known, inferred from the drawing per kind of object, cables in ducts in trenches, tracing to the source and the consumers behind"
+description = "Utility network topology from GIS data for any sector: connections inferred with their evidence, questions instead of guesses, answers that survive re-import, tracing and feeders for power flow"
 documentation = "https://docs.rs/utilnet"
+homepage = "https://hupe1980.github.io/utilnet/"
 repository = "https://github.com/hupe1980/utilnet"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
-keywords = ["utility", "network", "gis", "electricity", "fibre"]
-categories = ["science::geo", "data-structures"]
-include = ["/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+keywords = ["utility-network", "gis", "topology", "electricity", "fibre"]
+categories = ["science::geo", "data-structures", "algorithms"]
+include = ["/src", "/examples", "/README.md", "/site/includes", "/site/content/docs", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]
 serde = { version = "1.0.200", default-features = false, features = ["derive", "std"], optional = true }
@@ -19,7 +20,7 @@ serde = { version = "1.0.200", default-features = false, features = ["derive", "
 serde_json = "1"
 
 [features]
-## `Serialize` and `Deserialize` for elements, connections, reach and questions.
+## `Serialize` and `Deserialize` for elements, connections, reach, questions and feeders.
 serde = ["dep:serde"]
 
 [package.metadata.docs.rs]

@@ -1,6 +1,6 @@
 //! Invented networks: a low-voltage feeder between two stations and a small fibre network.
 
-use utilnet::{Basis, Coord, Element, Error, Evidence, Network, QuestionKind, Reach, Role};
+use utilnet::{Basis, Coord, Element, Error, Evidence, Network, Question, QuestionKind, Reach, Role};
 
 fn c(x: f64, y: f64) -> Coord {
     Coord::new(x, y)
@@ -34,23 +34,35 @@ fn reach() -> Reach {
     Reach::new().object("station", 2.0).object("cabinet", 1.0)
 }
 
+fn ids(questions: &[Question]) -> Vec<&str> {
+    questions.iter().map(|q| q.id.as_str()).collect()
+}
+
+fn loose_ends(net: &Network) -> Vec<String> {
+    let mut out: Vec<String> =
+        net.check().into_iter().filter(|q| q.kind == QuestionKind::LooseEnd).map(|q| q.id).collect();
+    out.sort();
+    out
+}
+
 #[test]
 fn a_feeder_with_an_open_point() {
     let mut net = feeder(true);
-    let questions = net.connect(&reach());
-    assert!(questions.is_empty(), "{questions:?}");
+    net.connect(&reach());
     assert!(net.check().is_empty(), "{:?}", net.check());
 
     assert_eq!(net.sources_of("H1").unwrap(), ["S1"]);
     assert_eq!(net.path_to_source("H2").unwrap().unwrap(), ["H2", "C5", "H1", "C4", "K1", "C1", "S1"]);
     assert_eq!(net.consumers_behind("C1").unwrap(), ["H1", "H2"]);
     assert_eq!(net.consumers_behind("C3").unwrap(), Vec::<&str>::new());
+    assert_eq!(net.consumers_behind("H1").unwrap(), ["H1", "H2"]);
     // The open switch is reached from both sides and passed by neither.
     assert_eq!(net.sources_of("X").unwrap(), ["S1", "S2"]);
     assert_eq!(net.sources_of("C3").unwrap(), ["S2"]);
+    assert_eq!(net.path_to_source("X").unwrap().unwrap().len(), 3);
 
     let k1: Vec<_> = net.neighbours("K1").unwrap();
-    assert_eq!(k1.len(), 3);
+    assert_eq!(k1.iter().map(|n| n.0).collect::<Vec<_>>(), ["C1", "C2", "C4"]);
     assert!(k1.iter().all(
         |(_, basis)| matches!(basis, Basis::Inferred(Evidence::NearObject { metres }) if *metres <= 0.7)
     ));
@@ -61,29 +73,32 @@ fn a_closed_point_joins_two_sources() {
     let mut net = feeder(false);
     net.connect(&reach());
     let questions = net.check();
-    assert_eq!(questions.len(), 1);
-    assert_eq!(questions[0].id, "several-sources:S1+S2");
+    assert_eq!(ids(&questions), ["several-sources:S1"]);
+    assert_eq!(questions[0].elements, ["S1", "S2"]);
     assert_eq!(questions[0].kind, QuestionKind::SeveralSources);
+    assert_eq!(questions[0].consumers, 2);
 }
 
 #[test]
 fn without_reach_cables_stop_short() {
     let mut net = feeder(true);
-    let questions = net.connect(&Reach::new());
-    let ids: Vec<_> = questions.iter().map(|q| q.id.as_str()).collect();
+    net.connect(&Reach::new());
     assert_eq!(
-        ids,
+        loose_ends(&net),
         [
-            "loose-end:C1:start",
             "loose-end:C1:end",
+            "loose-end:C1:start",
             "loose-end:C2:start",
             "loose-end:C3:end",
             "loose-end:C4:start"
         ]
     );
-    assert_eq!(questions[0].to_string(), "loose-end:C1:start: this end of C1 joins nothing");
-    let check = net.check();
-    assert!(check.iter().any(|q| q.id == "no-source:K1"));
+    let questions = net.check();
+    // The two houses hang on C4, whose start joins nothing: that end and that part come first.
+    assert_eq!(ids(&questions)[..2], ["loose-end:C4:start", "no-source:C4"]);
+    assert_eq!(questions[0].consumers, 2);
+    assert_eq!(questions[0].to_string(), "loose-end:C4:start: this end of C4 joins nothing");
+    assert!(questions[2..].iter().all(|q| q.consumers == 0));
 }
 
 #[test]
@@ -91,12 +106,28 @@ fn several_candidates_make_a_question() {
     let mut net = feeder(true);
     // A second cabinet beside the first.
     net.add(Element::point("K2", Role::Device, "cabinet", c(100.0, -0.5))).unwrap();
-    let questions = net.connect(&reach());
-    assert_eq!(questions.len(), 2, "{questions:?}");
-    assert_eq!(questions[0].id, "several-candidates:C1:end");
-    assert_eq!(questions[0].elements, ["C1", "K1", "K2"]);
-    assert_eq!(questions[0].to_string(), "several-candidates:C1:end: C1 could join K1 or K2");
-    assert_eq!(questions[1].id, "several-candidates:C2:start");
+    net.connect(&reach());
+    let questions = net.check();
+    assert_eq!(
+        ids(&questions)[..3],
+        ["no-source:C4", "several-candidates:C1:end", "several-candidates:C2:start"]
+    );
+    assert_eq!(questions[1].elements, ["C1", "K1", "K2"]);
+    assert_eq!(questions[1].consumers, 2);
+    assert_eq!(questions[1].to_string(), "several-candidates:C1:end: C1 could join K1 or K2");
+}
+
+#[test]
+fn a_switch_drawn_on_a_cabinet_is_a_question() {
+    let mut net = Network::new();
+    net.add(Element::point("S", Role::Source, "station", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("K", Role::Device, "cabinet", c(50.0, 0.0))).unwrap();
+    net.add(Element::point("X", Role::Device, "switch", c(50.0, 0.0)).with_open(true)).unwrap();
+    net.add(Element::line("C", "cable", vec![c(0.0, 0.0), c(50.0, 0.0)])).unwrap();
+    net.connect(&Reach::new());
+    assert_eq!(net.neighbours("C").unwrap().iter().map(|n| n.0).collect::<Vec<_>>(), ["S"]);
+    let question = net.check().into_iter().find(|q| q.id == "several-candidates:C:end").unwrap();
+    assert_eq!(question.elements, ["C", "K", "X"]);
 }
 
 #[test]
@@ -105,13 +136,33 @@ fn recorded_connections_win() {
     net.add(Element::point("K2", Role::Device, "cabinet", c(100.0, -0.5))).unwrap();
     net.link("C1", "K1").unwrap();
     net.link("C2", "K1").unwrap();
-    assert!(net.connect(&reach()).is_empty());
+    net.connect(&reach());
+    assert_eq!(ids(&net.check()), ["no-source:K2"]);
     let c1: Vec<_> = net.neighbours("C1").unwrap();
     assert!(c1.contains(&("K1", &Basis::Recorded)));
     assert_eq!(c1.len(), 2);
     // Inferred connections are replaced on the next run, recorded ones stay.
     net.connect(&Reach::new());
     assert_eq!(net.neighbours("C1").unwrap(), [("K1", &Basis::Recorded)]);
+}
+
+#[test]
+fn a_recorded_tee_leaves_both_ends_of_the_line_to_inference() {
+    // A service cable recorded as teed into the middle of C, which runs from cabinet K1 to cabinet K2.
+    let mut net = Network::new();
+    net.add(Element::point("K1", Role::Device, "cabinet", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("K2", Role::Device, "cabinet", c(100.0, 0.0))).unwrap();
+    net.add(Element::line("C", "cable", vec![c(0.0, 0.0), c(100.0, 0.0)])).unwrap();
+    for (id, x) in [("T1", 50.0), ("T2", 20.0)] {
+        net.add(Element::line(id, "service", vec![c(x, 0.0), c(x, 15.0)])).unwrap();
+        net.link(id, "C").unwrap();
+    }
+    net.connect(&Reach::new());
+    let neighbours: Vec<&str> = net.neighbours("C").unwrap().into_iter().map(|n| n.0).collect();
+    assert_eq!(neighbours, ["K1", "K2", "T1", "T2"]);
+    // The tees' own ends at C are covered; their other ends are loose.
+    assert_eq!(net.neighbours("T1").unwrap(), [("C", &Basis::Recorded)]);
+    assert!(net.check().iter().any(|q| q.id == "loose-end:T1:end"));
 }
 
 #[test]
@@ -124,16 +175,13 @@ fn ends_near_a_line_only_when_asked() {
     net.add(Element::line("D", "cable", vec![c(70.0, -10.0), c(70.0, 10.0)])).unwrap();
     net.add(Element::point("H", Role::Consumer, "house", c(50.0, 30.0))).unwrap();
 
-    let ids =
-        |net: &mut Network, reach: &Reach| net.connect(reach).into_iter().map(|q| q.id).collect::<Vec<_>>();
+    net.connect(&Reach::new());
     assert_eq!(
-        ids(&mut net, &Reach::new()),
-        ["loose-end:A:end", "loose-end:B:start", "loose-end:D:start", "loose-end:D:end"]
+        loose_ends(&net),
+        ["loose-end:A:end", "loose-end:B:start", "loose-end:D:end", "loose-end:D:start"]
     );
-    assert_eq!(
-        ids(&mut net, &Reach::new().lines(0.5)),
-        ["loose-end:A:end", "loose-end:D:start", "loose-end:D:end"]
-    );
+    net.connect(&Reach::new().lines(0.5));
+    assert_eq!(loose_ends(&net), ["loose-end:A:end", "loose-end:D:end", "loose-end:D:start"]);
     assert!(
         matches!(net.neighbours("B").unwrap()[0], ("A", Basis::Inferred(Evidence::NearLine { metres })) if (*metres - 0.3).abs() < 1e-9)
     );
@@ -143,13 +191,32 @@ fn ends_near_a_line_only_when_asked() {
 }
 
 #[test]
+fn the_strongest_evidence_of_a_pair_wins() {
+    // B starts 0.3 m beside A's middle and ends on A's end: near a line first, touch second.
+    for order in [["A", "B"], ["B", "A"]] {
+        let mut net = Network::new();
+        for id in order {
+            let points = if id == "A" {
+                vec![c(0.0, 0.0), c(100.0, 0.0), c(100.0, 20.0)]
+            } else {
+                vec![c(50.0, 0.3), c(50.0, 20.0), c(100.0, 20.0)]
+            };
+            net.add(Element::line(id, "cable", points)).unwrap();
+        }
+        net.connect(&Reach::new().lines(0.5));
+        assert_eq!(net.connections()[0].basis, Basis::Inferred(Evidence::Touch), "{order:?}");
+    }
+}
+
+#[test]
 fn rings_keep_their_consumers() {
     let mut net = Network::new();
     net.add(Element::point("S", Role::Source, "station", c(0.0, 0.0))).unwrap();
     net.add(Element::point("H", Role::Consumer, "house", c(10.0, 10.0))).unwrap();
     net.add(Element::line("L1", "cable", vec![c(0.0, 0.0), c(10.0, 0.0), c(10.0, 10.0)])).unwrap();
     net.add(Element::line("L2", "cable", vec![c(0.0, 0.0), c(0.0, 10.0), c(10.0, 10.0)])).unwrap();
-    assert!(net.connect(&Reach::new()).is_empty());
+    net.connect(&Reach::new());
+    assert!(net.check().is_empty());
     assert!(net.consumers_behind("L1").unwrap().is_empty());
     assert_eq!(net.consumers_behind("S").unwrap(), ["H"]);
 }
@@ -171,7 +238,7 @@ fn fibre() {
     // The plan names the transfer point of each home, as fibre plans do.
     net.link("Home7", "HUEP7").unwrap();
 
-    assert!(net.connect(&Reach::new()).is_empty());
+    net.connect(&Reach::new());
     assert_eq!(net.path_to_source("Home7").unwrap().unwrap(), ["Home7", "HUEP7", "F2", "Vt1", "F1", "PoP"]);
     assert_eq!(net.within("F1").unwrap(), ["D1", "T1"]);
     assert_eq!(net.contents("T1").unwrap(), ["D1"]);
@@ -186,7 +253,8 @@ fn fibre() {
         "shorter-than-ends:F2: F2 is recorded as 20 m, its ends are 25.0 m apart"
     );
 
-    assert_eq!(net.place("T1", "F1"), Err(Error::Shape("F1".into())));
+    assert_eq!(net.place("T1", "F1"), Err(Error::NotContainer("F1".into())));
+    assert_eq!(Error::NotContainer("F1".into()).to_string(), "F1: not a container, so nothing can lie in it");
     assert_eq!(net.place("T1", "D1"), Err(Error::PlacementCycle("T1".into(), "D1".into())));
     assert_eq!(net.link("F1", "T1"), Err(Error::NotConnectable("T1".into())));
 }
@@ -213,23 +281,50 @@ fn refusals() {
 }
 
 #[test]
-fn a_long_diagonal_is_cheap() {
-    let mut net = Network::new();
-    net.add(Element::line("L", "x", vec![c(0.0, 0.0), c(1e7, 1e7)])).unwrap();
-    net.add(Element::line("M", "x", vec![c(5e6, 5e6 + 0.2), c(0.0, 1e7)])).unwrap();
-    let questions = net.connect(&Reach::new().lines(0.5));
-    assert_eq!(questions.len(), 3);
-    assert_eq!(net.neighbours("M").unwrap()[0].0, "L");
+fn every_change_is_seen_by_the_next_answer() {
+    let mut net = feeder(true);
+    net.connect(&reach());
+    assert_eq!(net.consumers_behind("C4").unwrap(), ["H1", "H2"]);
+
+    // A new house on C5's end: seen at once, unfed until it is joined.
+    net.add(Element::point("H3", Role::Consumer, "house", c(130.0, 41.0))).unwrap();
+    assert!(net.sources_of("H3").unwrap().is_empty());
+    assert_eq!(net.count_behind("H3").unwrap(), 0);
+    assert!(net.check().iter().any(|q| q.id == "no-source:H3"));
+    assert!(net.feeders().iter().any(|f| f.id == "H3" && f.sources.is_empty()));
+    assert_eq!(net.consumers_behind("C4").unwrap(), ["H1", "H2"]);
+    // A new house on C5's end, joined by recording.
+    net.link("H3", "C5").unwrap();
+    assert_eq!(net.consumers_behind("C4").unwrap(), ["H1", "H2", "H3"]);
+
+    // Connecting again without reach cuts C4 off at the cabinet.
+    net.connect(&Reach::new());
+    assert!(net.consumers_behind("C4").unwrap().is_empty());
+    assert_eq!(net.path_to_source("H1").unwrap(), None);
 }
 
 #[cfg(feature = "serde")]
 #[test]
 fn questions_as_json() {
     let mut net = feeder(true);
-    let questions = net.connect(&Reach::new());
-    let json = serde_json::to_string(&questions[0]).unwrap();
+    net.connect(&Reach::new());
+    let question = net.check().into_iter().find(|q| q.id == "loose-end:C1:start").unwrap();
+    let json = serde_json::to_string(&question).unwrap();
     assert_eq!(
         json,
-        r#"{"id":"loose-end:C1:start","kind":"LooseEnd","elements":["C1"],"at":{"x":1.5,"y":0.0}}"#
+        r#"{"id":"loose-end:C1:start","kind":"LooseEnd","elements":["C1"],"at":{"x":1.5,"y":0.0},"consumers":0}"#
     );
+    let reach: Reach = serde_json::from_str(&serde_json::to_string(&reach()).unwrap()).unwrap();
+    assert_eq!(reach, self::reach());
+}
+
+#[test]
+fn counts_match_the_lists() {
+    for open in [true, false] {
+        let mut net = feeder(open);
+        net.connect(&reach());
+        for e in net.elements().map(|e| e.id.clone()).collect::<Vec<_>>() {
+            assert_eq!(net.count_behind(&e).unwrap(), net.consumers_behind(&e).unwrap().len(), "{e}");
+        }
+    }
 }
