@@ -1,0 +1,30 @@
+[package]
+name = "utilnet"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A network model for utilities in any sector: connections with how they are known, inferred from the drawing per kind of object, cables in ducts in trenches, tracing to the source and the consumers behind"
+documentation = "https://docs.rs/utilnet"
+repository = "https://github.com/hupe1980/utilnet"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+keywords = ["utility", "network", "gis", "electricity", "fibre"]
+categories = ["science::geo", "data-structures"]
+include = ["/src", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+serde = { version = "1.0.200", default-features = false, features = ["derive", "std"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+
+[features]
+## `Serialize` and `Deserialize` for elements, connections, reach and questions.
+serde = ["dep:serde"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
