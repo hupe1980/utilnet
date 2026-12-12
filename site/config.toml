@@ -1,6 +1,6 @@
 base_url = "https://hupe1980.github.io/utilnet"
 title = "utilnet"
-description = "Utility network topology from GIS data, in Rust: connections inferred with their evidence, questions instead of guesses, answers that survive re-import, tracing and feeders for power flow. Electricity, fibre, gas, water, heat."
+description = "Utility network topology from GIS data, in Rust: connections inferred with their evidence, reach set from a survey of line ends, questions instead of guesses, answers that survive re-import, tracing and feeders for power flow. Electricity, fibre, gas, water, heat."
 default_language = "en"
 author = "hupe1980"
 
@@ -27,7 +27,7 @@ title_long = "utilnet: utility network topology from GIS data, in Rust"
 msrv = "1.85"
 # The crate version and the date the documentation was last reviewed against the crate: both appear in the
 # structured data. Update them with each release.
-version = "0.5.0"
+version = "0.6.0"
 reviewed = "2026-12-12"
 repository = "https://github.com/hupe1980/utilnet"
 crate_name = "utilnet"

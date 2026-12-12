@@ -3,6 +3,8 @@
 //! Electricity, fibre, gas, water and heat networks share one shape. Sources feed devices and lines, lines end at
 //! devices and consumers, and lines lie in ducts and trenches. `utilnet` holds that shape for any sector:
 //!
+//! - **Reach from evidence:** a [survey](Network::survey) measures how far line ends stop from stations, cabinets and
+//!   each other, per kind, before any reach is set.
 //! - **Connection and place are separate.** Two cables in one trench lie next to each other; they are not joined.
 //! - **Every connection says how it is known:** recorded in the source data (and by whom), or inferred from the
 //!   drawing with the evidence and the distance. What cannot be inferred safely becomes a [`Question`].
@@ -38,6 +40,7 @@
 //! | Step | Call |
 //! |---|---|
 //! | Build | [`Network::add`] with [`Element::point`], [`Element::line`], [`Element::container`] |
+//! | Measure | [`Network::survey`]: how far each line end stops from what lies around it, per kind, to set reach from |
 //! | Infer | [`Network::set_reach`]: a [`Reach`] per kind of object, [sites](Reach::sites) (listed by [`Network::sites`]), kinds lines pass [through](Reach::through) |
 //! | Record | [`Network::link`], [`Network::link_by`] (connections the data state), [`Network::place`] (cable in duct in trench) |
 //! | Ask | [`Network::check`]: every [`Question`], most consumers in doubt first |
@@ -67,11 +70,13 @@ mod connect;
 mod feeder;
 mod geom;
 mod index;
+mod survey;
 mod trace;
 
 pub use check::{Question, QuestionKind};
 pub use connect::{Basis, CANDIDATES, Evidence, Reach, TOUCH};
 pub use feeder::Feeder;
+pub use survey::{EndSurvey, LineEnd, Near, Nearest, SURVEY_MAX};
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -448,8 +453,8 @@ impl Network {
     /// Records a connection the source data state, such as a cable that names the cabinet it ends in, or an answer to
     /// a [`Question`].
     ///
-    /// A recorded connection is never replaced by an inferred one: inference leaves the end of a line alone where a
-    /// recorded connection already is. Linking a pair lifts its [separation](Network::separate): the later answer
+    /// A recorded connection is never replaced by an inferred one: inference leaves a line's end alone where that
+    /// line has a recorded connection. Another line drawn to the same place is still joined by the drawing. Linking a pair lifts its [separation](Network::separate): the later answer
     /// wins. To say who or what recorded it, use [`link_by`](Network::link_by).
     pub fn link(&mut self, a: &str, b: &str) -> Result<(), Error> {
         self.record(a, b, None)

@@ -27,6 +27,10 @@ q = "Why not a single snapping tolerance?"
 a = "A cable is drawn ending at the wall of a station, a metre from its point, and at a house exactly on it. One tolerance large enough for the station joins the wrong house. utilnet takes a reach per kind of object, and joins only when exactly one candidate is within it."
 
 [[extra.faq]]
+q = "How do I choose the reach for an export?"
+a = "Measure first: net.survey(5.0) lists, for every line end, the nearest point of each kind, the nearest other line end and the nearest other line, with distances. Bin the distances per kind and set each reach just past where most ends stop, such as 2 m for stations and 0.5 m for cabinets. The survey joins nothing and costs about half a second for 480,000 elements."
+
+[[extra.faq]]
 q = "Which sectors does utilnet support?"
 a = "Electricity, fibre, gas, water and district heating, with one model. Each element has a role (source, device, consumer, line, container) and a kind in your own words, such as station, splice closure or valve. Sector rules such as cable types or pressure levels run on top, in your code."
 

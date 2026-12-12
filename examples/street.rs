@@ -1,7 +1,7 @@
 //! An invented street per 100 m: a cable along it, a cabinet at each end, a house connection every 10 m. In every
 //! other street the last house is drawn half a metre beyond its service cable, as exports do.
 //!
-//! `cargo run --release --example street -- 22000` builds 22,000 streets (484,001 elements), infers their connections
+//! `cargo run --release --example street -- 22000` builds 22,000 streets (484,001 elements), surveys their line ends, infers their connections
 //! and checks them, accepts every question as a reviewer replaying saved answers would, splits them into feeders, asks
 //! for the houses behind every element, and prints the time each step takes.
 
@@ -51,6 +51,12 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::line("V0", "NAYY 4x150", vec![Coord::new(-1.0, 0.0), Coord::new(0.0, 0.0)]))?;
     let built = start.elapsed();
 
+    // Before setting reach: how far do line ends stop from cabinets? The survey measures, the caller decides.
+    let start = Instant::now();
+    let survey = net.survey(5.0);
+    let near_cabinet = survey.iter().filter(|s| s.nearest.iter().any(|n| n.kind == "cabinet")).count();
+    let surveyed = start.elapsed();
+
     let start = Instant::now();
     // Inference runs on the first read after a change.
     net.set_reach(Reach::new().object("cabinet", 1.0).lines(0.5));
@@ -87,6 +93,10 @@ fn main() -> Result<(), utilnet::Error> {
     println!(
         "built in {built:?}, connected in {connected:?}, checked in {checked:?} ({} questions)",
         questions.len()
+    );
+    println!(
+        "{} line ends surveyed within 5 m in {surveyed:?} ({near_cabinet} near a cabinet)",
+        survey.len()
     );
     println!("{} answers replayed and checked again in {answered:?} ({open} questions left)", saved.len());
     println!("{} feeders in {split:?}", feeders.len());

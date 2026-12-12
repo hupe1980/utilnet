@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.0 (2026-12-12)
+
+Reach from evidence, and answers that agree: a survey of line ends, check following tracing for open sources, and
+every answer tested against plain searches on generated networks. From an independent review of 0.5.0.
+
+### Added
+
+- `Network::survey(metres)`: for every line end, the nearest point of each kind, the nearest other line end and the
+  nearest other line, with distances (`EndSurvey`, `Nearest`, `Near`, `LineEnd`, `SURVEY_MAX`). Set reach from the
+  export, not from a guess; the guide shows how.
+
+### Changed (breaking)
+
+- An open source feeds the parts it is joined to in `check` and `feeders`, as it already did in tracing: such a part
+  asks no `no-source` question and its feeder can be complete. An open and a closed source beside one part ask
+  `several-sources`, naming both. The question takes its id from the smallest closed source in the part, or from
+  its smallest element when only open sources beside it feed it.
+- Inside a part accepted as meshed, `mixed-feeders` questions count no consumer in doubt.
+
+### Tests
+
+- Generated networks (`tests/generated.rs`): every answer checked against plain searches on 600 seeded networks per
+  run, 5,000 in CI; `UTILNET_SEEDS` and `UTILNET_SEED` to run more or one.
+
+### Fixed
+
+- Displaying a `Question` with no elements no longer panics.
+
 ## 0.5.0 (2026-12-12)
 
 A hard cut in behaviour, no call changes: the sources of one site feed as one. From trasse's use of 0.4.

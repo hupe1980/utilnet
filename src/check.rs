@@ -27,7 +27,9 @@ pub enum QuestionKind {
     /// A connected part that no source feeds.
     NoSource,
     /// A connected part fed from several places with no open point between them: sources at different
-    /// [sites](crate::Reach::sites), or at none. The sources of one site are one feed.
+    /// [sites](crate::Reach::sites), or at none. The sources of one site are one feed; an open source feeds the parts
+    /// it is joined to. Named by the smallest closed source in the part, or by its smallest element when only open
+    /// sources beside it feed it.
     SeveralSources,
     /// A recorded length shorter than the straight distance between the line's ends.
     ShorterThanEnds {
@@ -72,7 +74,11 @@ impl fmt::Display for Question {
         match &self.kind {
             QuestionKind::LooseEnd => write!(f, "{id}: this end of {first} joins nothing"),
             QuestionKind::SeveralCandidates => {
-                write!(f, "{id}: {first} could join {}", list(&self.elements[1..], " or "))
+                write!(
+                    f,
+                    "{id}: {first} could join {}",
+                    list(self.elements.get(1..).unwrap_or_default(), " or ")
+                )
             }
             QuestionKind::NoSource => {
                 write!(f, "{id}: no source feeds {} element(s), among them {first}", self.elements.len())
@@ -96,13 +102,23 @@ impl fmt::Display for Question {
     }
 }
 
+/// How a question's consumers in doubt depend on other answers.
+#[derive(Clone, Debug)]
+enum Doubt {
+    /// Fixed when asked.
+    Fixed,
+    /// The consumers of these parts (no source, or several), unless a part is accepted as meshed.
+    Parts(Vec<usize>),
+    /// Fixed when asked, and none once this part is accepted as meshed.
+    Within(usize),
+}
+
 /// Every question of one state of the network, accepted ones included: asked once, shown many times.
 #[derive(Clone, Debug)]
 pub(crate) struct Asked {
     questions: Vec<Question>,
-    /// Per question about connections, the parts it touches that no source feeds or several feed; `None` for
-    /// questions whose consumers do not depend on other answers.
-    parts: Vec<Option<Vec<usize>>>,
+    /// Per question, how its consumers in doubt depend on other answers.
+    doubt: Vec<Doubt>,
     /// Question id → position.
     pub(crate) ids: HashMap<String, usize>,
 }
@@ -112,7 +128,8 @@ impl Network {
     ///
     /// - the line ends inference could not settle ([`set_reach`](Network::set_reach)),
     /// - parts without a source, and parts fed from several sites or sources with no open point between them (an open
-    ///   point separates parts; the sources of one [site](crate::Reach::sites) are one feed),
+    ///   point separates parts; an open source still feeds what it is joined to; the sources of one
+    ///   [site](crate::Reach::sites) are one feed),
     /// - recorded lengths shorter than the distance between a line's ends,
     /// - feeders whose elements state different feeders ([`Element::feeder`](crate::Element::feeder)).
     ///
@@ -128,22 +145,33 @@ impl Network {
             .iter()
             .filter_map(|id| asked.ids.get(id))
             .filter(|&&k| asked.questions[k].kind == QuestionKind::SeveralSources)
-            .filter_map(|&k| asked.parts[k].as_ref())
+            .filter_map(|&k| match &asked.doubt[k] {
+                Doubt::Parts(parts) => Some(parts),
+                _ => None,
+            })
             .flatten()
             .copied()
             .collect();
         let mut out: Vec<Question> = asked
             .questions
             .iter()
-            .zip(&asked.parts)
+            .zip(&asked.doubt)
             .filter(|(q, _)| !self.accepted.contains(&q.id))
-            .map(|(q, parts)| {
+            .map(|(q, doubt)| {
                 let mut q = q.clone();
-                if let Some(parts) = parts {
-                    q.consumers = parts
-                        .iter()
-                        .filter(|p| !meshed.contains(p))
-                        .fold(0u64, |sum, &p| sum.saturating_add(ix.part_consumers[p]));
+                match doubt {
+                    Doubt::Fixed => {}
+                    Doubt::Parts(parts) => {
+                        q.consumers = parts
+                            .iter()
+                            .filter(|p| !meshed.contains(p))
+                            .fold(0u64, |sum, &p| sum.saturating_add(ix.part_consumers[p]));
+                    }
+                    Doubt::Within(p) => {
+                        if meshed.contains(p) {
+                            q.consumers = 0;
+                        }
+                    }
                 }
                 q
             })
@@ -168,9 +196,10 @@ impl Network {
         let mut parts = members(&ix.part);
         for members in parts.values_mut() {
             members.sort_unstable_by_key(|&i| ix.rank[i]);
-            let sources: Vec<usize> =
-                members.iter().copied().filter(|&i| e[i].role == Role::Source).collect();
-            match ix.part_feeds[ix.part[members[0]]] {
+            let p = ix.part[members[0]];
+            // Its sources, open ones beside it included.
+            let sources = &ix.part_reached[p];
+            match ix.part_feeds[p] {
                 0 => out.push(Question {
                     id: format!("no-source:{}", e[members[0]].id),
                     kind: QuestionKind::NoSource,
@@ -179,8 +208,13 @@ impl Network {
                     consumers: 0,
                 }),
                 1 => {}
+                // Named by its first closed source, which lies in no other part; fed only by open sources beside it,
+                // by its first element.
                 _ => out.push(Question {
-                    id: format!("several-sources:{}", e[sources[0]].id),
+                    id: format!(
+                        "several-sources:{}",
+                        e[sources.iter().copied().find(|&s| ix.part[s] == p).unwrap_or(members[0])].id
+                    ),
                     kind: QuestionKind::SeveralSources,
                     elements: sources.iter().map(|&i| name(i)).collect(),
                     at: None,
@@ -205,21 +239,25 @@ impl Network {
         }
 
         // The parts in doubt, for the questions about connections.
-        let mut doubt: Vec<Option<Vec<usize>>> = out
+        let mut doubt: Vec<Doubt> = out
             .iter()
             .map(|q| {
                 if matches!(q.kind, QuestionKind::ShorterThanEnds { .. }) {
-                    return None;
+                    return Doubt::Fixed;
                 }
                 let mut seen: Vec<usize> = Vec::new();
                 for id in &q.elements {
                     let Some(&i) = self.by_id.get(id) else { continue };
-                    let p = ix.part[i];
-                    if p != NONE && !seen.contains(&p) && ix.part_feeds[p] != 1 {
-                        seen.push(p);
+                    // An open source stands for the parts it feeds.
+                    let around: &[usize] =
+                        if ix.part[i] == NONE && e[i].role == Role::Source { &ix.adjacent[i] } else { &[] };
+                    for p in std::iter::once(i).chain(around.iter().copied()).map(|j| ix.part[j]) {
+                        if p != NONE && !seen.contains(&p) && ix.part_feeds[p] != 1 {
+                            seen.push(p);
+                        }
                     }
                 }
-                Some(seen)
+                Doubt::Parts(seen)
             })
             .collect();
 
@@ -252,10 +290,10 @@ impl Network {
                 kind: QuestionKind::MixedFeeders { labels },
                 at: None,
             });
-            doubt.push(None);
+            doubt.push(Doubt::Within(ix.part[members[0]]));
         }
 
         let ids = out.iter().enumerate().map(|(k, q)| (q.id.clone(), k)).collect();
-        Asked { questions: out, parts: doubt, ids }
+        Asked { questions: out, doubt, ids }
     }
 }

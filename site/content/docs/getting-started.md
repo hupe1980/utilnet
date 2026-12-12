@@ -29,6 +29,7 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::point("H1", Role::Consumer, "house", Coord::new(80.0, 0.0)))?;
 
     // 2. How to infer connections. A station is reached within 2 m, a house only by touch.
+    //    On a real export, measure first: `net.survey(5.0)` says how far line ends stop, per kind.
     net.set_reach(Reach::new().object("station", 2.0));
 
     // 3. Connections your data record, if any: `net.link("C1", "S1")?`. They always win.
@@ -73,7 +74,8 @@ Ids are printed with control characters escaped.
 ## Next
 
 - [How it works](@/docs/how-it-works.md): the model, and why there is no single tolerance.
-- [Connections and evidence](@/docs/connections.md): how line ends, sites and joints are joined.
+- [Connections and evidence](@/docs/connections.md): how line ends, sites and joints are joined, and
+  [setting reach from a survey](@/docs/connections.md#setting-reach-from-a-survey).
 - [Questions](@/docs/questions.md): what each one means and which to answer first.
 - [Answers](@/docs/answers.md): how to answer each kind, and replay the answers after the next import.
 - [Tracing and feeders](@/docs/tracing-and-feeders.md): what hangs on what.

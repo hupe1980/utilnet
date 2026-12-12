@@ -166,7 +166,8 @@ fn cases() -> Vec<Case> {
 /// Everything a caller can read, as text.
 fn answers(net: &Network) -> String {
     let mut out = format!(
-        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+        net.survey(10.0),
         net.connections(),
         net.check(),
         net.feeders(),
@@ -308,4 +309,22 @@ fn the_fibre_case_counts_end_users() {
     assert_eq!(net.path_to_source("HÜP2").unwrap().unwrap(), ["HÜP2", "D", "J", "D", "OLT", "F", "Core"]);
     assert_eq!(net.sites(), [["OLT", "PoP"]]);
     assert_eq!(net.count_behind("E").unwrap(), 1);
+}
+
+#[test]
+fn check_says_what_tracing_says() {
+    for case in cases() {
+        let given: Vec<usize> = (0..case.elements.len()).collect();
+        let net = build(&case, &given);
+        for q in net.check().into_iter().filter(|q| q.kind == utilnet::QuestionKind::NoSource) {
+            for id in &q.elements {
+                assert!(net.sources_of(id).unwrap().is_empty(), "{id} is fed, yet in {}", q.id);
+            }
+        }
+        for f in net.feeders() {
+            for id in &f.elements {
+                assert_eq!(f.sources.is_empty(), net.sources_of(id).unwrap().is_empty(), "{id} in {}", f.id);
+            }
+        }
+    }
 }

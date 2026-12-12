@@ -73,6 +73,39 @@ There is no default and no single tolerance. One large enough for a station's wa
 enough for a house misses the station. A kind without a reach is joined by touch only. Keep reaches to metres: the
 larger the reach, the more candidates each end has to measure.
 
+### Setting reach from a survey
+
+Before choosing a reach, measure the export: `survey(metres)` lists for every line end the nearest point of each kind,
+the nearest end of another line and the nearest other line, with distances. It joins nothing; separations, recorded
+links and sites do not change it.
+
+```rust
+use utilnet::{Coord, Element, Near, Network, Role};
+
+let mut net = Network::new();
+net.add(Element::point("S", Role::Source, "station", Coord::new(0.0, 0.0)))?;
+net.add(Element::point("K", Role::Device, "cabinet", Coord::new(200.0, 0.0)))?;
+net.add(Element::line("C1", "cable", vec![Coord::new(1.4, 0.0), Coord::new(199.7, 0.0)]))?;
+
+// How far do cable ends stop from stations and cabinets?
+let mut gaps: Vec<(String, f64)> = net
+    .survey(5.0)
+    .into_iter()
+    .flat_map(|end| end.nearest)
+    .filter(|n| n.near == Near::Point)
+    .map(|n| (n.kind, n.metres))
+    .collect();
+gaps.sort_by(|a, b| a.0.cmp(&b.0));
+assert_eq!(gaps.len(), 2);
+assert_eq!(gaps[0].0, "cabinet");
+assert!((gaps[0].1 - 0.3).abs() < 1e-9);
+assert_eq!(gaps[1], ("station".to_string(), 1.4));
+# Ok::<(), utilnet::Error>(())
+```
+
+Bin the distances per kind and set each reach just past where most ends stop: here 0.5 m for cabinets and 2 m for
+stations. An end with nothing near it at 5 m is a loose end whatever the reach. The distance is clamped to 1 mm … 100 m.
+
 ## When there is no single answer
 
 | Drawing | Result |

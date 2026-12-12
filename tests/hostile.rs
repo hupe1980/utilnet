@@ -306,3 +306,41 @@ fn the_largest_weights_do_not_overflow() {
     net.separate("C", "S").unwrap();
     assert_eq!(net.check().iter().map(|q| q.consumers).max(), Some(all));
 }
+
+#[test]
+fn a_question_with_no_elements_displays_without_panicking() {
+    use utilnet::Question;
+    let kinds = [
+        QuestionKind::LooseEnd,
+        QuestionKind::SeveralCandidates,
+        QuestionKind::NoSource,
+        QuestionKind::SeveralSources,
+        QuestionKind::ShorterThanEnds { recorded: 1.0, ends: 2.0 },
+        QuestionKind::MixedFeeders { labels: vec![] },
+    ];
+    for kind in kinds {
+        let q = Question { id: "q".into(), kind, elements: vec![], at: None, consumers: 0 };
+        assert!(q.to_string().starts_with("q:"), "{q}");
+    }
+}
+
+#[test]
+fn a_survey_of_stacked_points_and_crowded_ends_is_bounded() {
+    let mut net = Network::new();
+    for k in 0..10_000 {
+        net.add(Element::point(format!("P{k}"), Role::Device, "joint", c(0.0, 0.0))).unwrap();
+    }
+    for k in 0..1_000 {
+        let a = k as f64 * std::f64::consts::TAU / 1000.0;
+        let at = c(0.5 * a.cos(), 0.5 * a.sin());
+        net.add(Element::line(format!("L{k}"), "cable", vec![at, c(at.x * 200.0, at.y * 200.0)])).unwrap();
+    }
+    let t = Instant::now();
+    let survey = net.survey(1e300);
+    assert!(t.elapsed() < limit(1000), "{:?}", t.elapsed());
+    assert_eq!(survey.len(), 2000);
+    let start = &survey[0];
+    let joints: Vec<&str> =
+        start.nearest.iter().filter(|n| n.kind == "joint").map(|n| n.id.as_str()).collect();
+    assert_eq!(joints, ["P0"], "one entry per kind, ties by id");
+}

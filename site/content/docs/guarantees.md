@@ -16,7 +16,9 @@ Exports come in whatever order the database returns. utilnet's answers do not de
 - the same order in every list: questions by consumers in doubt then id, sources by id, neighbours by id, candidates
   by distance then id, feeder elements by steps from the source then id, accepted ids and separations by id.
 
-The tests shuffle invented networks and compare every answer, text for text.
+The tests shuffle invented networks and compare every answer, text for text. Thousands of generated networks (rings,
+sites, switches on cables, open sources, recorded links) are also built in shuffled orders, changed step by step, and
+compared with plain searches: sources, the way to a source, consumers behind, feeders, part questions and the survey.
 
 ## Cost
 
@@ -24,6 +26,7 @@ The work grows with the network, not with the length of a line or the size of th
 
 | On a street of 484,001 elements (22,000 sections) | Time on a laptop |
 |---|---|
+| `survey` every line end within 5 m | about 0.6 s |
 | infer the connections (first read after `set_reach`) | about 0.6 s |
 | `check` | about 0.1 s |
 | `accept` 22,000 saved answers, then `check` | about 0.005 s |

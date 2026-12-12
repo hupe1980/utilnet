@@ -10,7 +10,7 @@ search_title = "Tracing, consumers behind an element and feeders for power flow"
 ## Open points
 
 An open switch, fuse or valve (`with_open(true)`) separates the network. Tracing reaches an open point and stops:
-the switch itself is fed from both sides, but nothing passes through it. A source is a source even when open.
+the switch itself is fed from both sides, but nothing passes through it. A source is a source even when open: it feeds what it is joined to, in tracing, questions and feeders alike.
 
 ## Sources and paths
 

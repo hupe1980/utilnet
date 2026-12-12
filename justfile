@@ -11,6 +11,11 @@ test:
     cargo test
     cargo run --release --example street -- 2000
     cargo run --example check
+    UTILNET_SEEDS=5000 cargo test --release --test generated
+
+# Generated networks for longer: `just soak 100000`.
+soak seeds="50000":
+    UTILNET_SEEDS={{seeds}} cargo test --release --test generated
 
 lint:
     cargo fmt --all -- --check

@@ -32,9 +32,11 @@ and from stated feeders. The ones that leave the most consumers in doubt come fi
 | `loose-end:<line>:start` | this end of the line joins nothing | the line |
 | `several-candidates:<line>:end` | this end could join several; nothing is joined | the line, then up to eight candidates nearest first |
 | `no-source:<smallest id>` | no source feeds this part | every element of the part, by id |
-| `several-sources:<smallest source>` | sources at several places feed this part with no open point between them; the sources of one [site](@/docs/connections.md#sites) are one | the sources, by id |
+| `several-sources:<smallest source in it>` | sources at several places feed this part with no open point between them; the sources of one [site](@/docs/connections.md#sites) are one, and an open source feeds what it is joined to | the sources, open ones beside the part included, by id |
 | `shorter-than-ends:<line>` | the recorded length is shorter than the straight distance between its ends | the line |
 | `mixed-feeders:<feeder id>` | the elements of one feeder state different feeders | the elements against the majority, by id |
+
+A part fed only by open sources beside it takes its smallest element's id instead: an open source may border two parts.
 
 Many loose ends are plain ends of a cable: the question is whether something belongs there.
 

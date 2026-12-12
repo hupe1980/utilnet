@@ -775,6 +775,82 @@ fn an_open_source_at_a_site_counts_with_it() {
     assert_eq!(net.count_behind("PoP").unwrap(), 1);
 }
 
+/// A transfer point drawn open, a cable, a house.
+fn open_source() -> Network {
+    let mut net = Network::new();
+    net.add(Element::point("S", Role::Source, "transfer", c(0.0, 0.0)).with_open(true)).unwrap();
+    net.add(Element::line("C", "cable", vec![c(0.0, 0.0), c(10.0, 0.0)])).unwrap();
+    net.add(Element::point("H", Role::Consumer, "house", c(10.0, 0.0))).unwrap();
+    net.set_reach(Reach::new());
+    net
+}
+
+#[test]
+fn an_open_source_feeds_in_check_as_in_tracing() {
+    let net = open_source();
+    assert_eq!(net.sources_of("H").unwrap(), ["S"]);
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    let feeders = net.feeders();
+    assert_eq!(feeders.len(), 1);
+    assert_eq!(feeders[0].sources, ["S"]);
+    assert!(feeders[0].is_complete());
+}
+
+#[test]
+fn an_open_and_a_closed_source_beside_one_part_ask() {
+    let mut net = open_source();
+    net.add(Element::point("T", Role::Source, "station", c(20.0, 0.0))).unwrap();
+    net.add(Element::line("C2", "cable", vec![c(10.0, 0.0), c(20.0, 0.0)])).unwrap();
+    let q = net.check().into_iter().find(|q| q.kind == QuestionKind::SeveralSources).unwrap();
+    // Named by the closed source in the part; it lists the open one beside it too.
+    assert_eq!(q.id, "several-sources:T");
+    assert_eq!(q.elements, ["S", "T"]);
+    assert_eq!(q.consumers, 1);
+    assert!(!net.feeders()[0].is_complete());
+}
+
+#[test]
+fn two_open_sources_alone_beside_a_part_ask_and_accepting_settles_it() {
+    let mut net = open_source();
+    net.add(Element::point("T", Role::Source, "transfer", c(20.0, 0.0)).with_open(true)).unwrap();
+    net.add(Element::line("C2", "cable", vec![c(10.0, 0.0), c(20.0, 0.0)])).unwrap();
+    let q = net.check().into_iter().find(|q| q.kind == QuestionKind::SeveralSources).unwrap();
+    assert_eq!(q.elements, ["S", "T"]);
+    assert_eq!(q.id, "several-sources:C", "fed only from beside: named by its first element");
+    net.accept("several-sources:C").unwrap();
+    assert!(net.check().is_empty(), "{:?}", net.check());
+}
+
+#[test]
+fn an_open_source_between_two_parts_gives_each_its_own_question() {
+    // Found by the generated networks: both parts named their question after the open source between them.
+    let mut net = Network::new();
+    net.add(Element::point("A", Role::Source, "transfer", c(0.0, 0.0)).with_open(true)).unwrap();
+    for (k, x) in [(1, 30.0), (2, -30.0)] {
+        net.add(Element::line(format!("C{k}"), "cable", vec![c(0.0, 0.0), c(x, 0.0)])).unwrap();
+        net.add(Element::point(format!("S{k}"), Role::Source, "station", c(x, 0.0))).unwrap();
+    }
+    net.set_reach(Reach::new());
+    let ids: Vec<String> = net.check().into_iter().map(|q| q.id).collect();
+    assert_eq!(ids, ["several-sources:S1", "several-sources:S2"]);
+}
+
+#[test]
+fn an_open_source_joined_to_nothing_asks_nothing() {
+    let mut net = Network::new();
+    net.add(Element::point("S", Role::Source, "transfer", c(0.0, 0.0)).with_open(true)).unwrap();
+    assert!(net.check().is_empty());
+    assert!(net.feeders().is_empty());
+}
+
+#[test]
+fn an_open_and_a_closed_source_at_one_site_are_one_feed() {
+    let mut net = site_of_sources(true);
+    net.set_open("PoP", true).unwrap();
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    assert!(net.feeders()[0].is_complete());
+}
+
 #[test]
 fn two_sites_of_sources_in_one_part_ask() {
     let mut net = site_of_sources(true);

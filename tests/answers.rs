@@ -258,8 +258,11 @@ fn opening_the_switch_between_two_stations_answers_several_sources() {
 fn a_source_set_open_stays_a_source() {
     let mut net = meshed(1);
     net.set_open("S2", true).unwrap();
-    assert!(!asks(&net, "several-sources:S1"));
+    // Open, it still feeds what it is joined to: check says what tracing says.
     assert_eq!(net.sources_of("C3").unwrap(), ["S1", "S2"]);
+    assert!(asks(&net, "several-sources:S1"));
+    let q = net.check().into_iter().find(|q| q.id == "several-sources:S1").unwrap();
+    assert_eq!(q.elements, ["S1", "S2"]);
 }
 
 // A meshed part is fed.
@@ -283,6 +286,32 @@ fn an_accepted_several_sources_part_counts_as_fed() {
     net.reopen("loose-end:D:end");
     assert_eq!(loose(&net).consumers, 9);
     assert_eq!(net.check()[0].kind, QuestionKind::LooseEnd);
+}
+
+#[test]
+fn an_accepted_meshed_part_leaves_no_one_in_doubt_on_mixed_feeders() {
+    let mut net = meshed(1);
+    net.accept("loose-end:D:end").unwrap();
+    // C1 and K state feeder A, C2 and the service B: one feeder, two labels.
+    let labels = [("C1", "A"), ("K", "A"), ("C2", "B"), ("L1", "B"), ("C3", "B")];
+    let mut relabelled = Network::new();
+    for e in net.elements() {
+        let mut e = e.clone();
+        if let Some((_, l)) = labels.iter().find(|(id, _)| *id == e.id) {
+            e = e.with_feeder(*l);
+        }
+        relabelled.add(e).unwrap();
+    }
+    relabelled.set_reach(Reach::new());
+    relabelled.accept("loose-end:D:end").unwrap();
+    let mixed =
+        |net: &Network| net.check().into_iter().find(|q| q.kind != QuestionKind::SeveralSources).unwrap();
+    assert!(matches!(mixed(&relabelled).kind, QuestionKind::MixedFeeders { .. }));
+    assert!(mixed(&relabelled).consumers > 0, "{:?}", mixed(&relabelled));
+    relabelled.accept("several-sources:S1").unwrap();
+    assert_eq!(mixed(&relabelled).consumers, 0, "an accepted mesh is fed: no one in doubt");
+    relabelled.reopen("several-sources:S1");
+    assert!(mixed(&relabelled).consumers > 0);
 }
 
 // Who recorded.

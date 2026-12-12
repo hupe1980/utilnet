@@ -24,6 +24,9 @@ jobs:
       - run: cargo test --locked
       - run: cargo run --locked --release --example street -- 2000
       - run: cargo run --locked --example check
+      - run: cargo test --locked --release --test generated
+        env:
+          UTILNET_SEEDS: "5000"
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets --all-features
       - run: cargo doc --locked --no-deps --all-features

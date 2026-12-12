@@ -60,8 +60,9 @@ site count as one place.
 
 A **feeder** is what hangs together behind its sources up to the open points: what an electricity operator calls a
 feeder or *Abgang*, and the ArcGIS Utility Network a *subnetwork*. utilnet lists every feeder with its sources, its
-elements in order from the source, the open points that bound it and the questions that touch it. A feeder with
-exactly one source and no question is **complete**: ready for a power-flow calculation.
+elements in order from the source, the open points that bound it and the questions that touch it. A feeder that is
+fed (one source, the sources of one site, or several accepted as meshed) and has no open question is **complete**: ready
+for a power-flow calculation.
 
 ## Consumers behind an element
 

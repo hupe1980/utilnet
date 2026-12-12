@@ -11,12 +11,13 @@ A network model for utilities in any sector. One crate, no required dependency.
 | `src/check.rs` | questions and the checks, worked out once per state |
 | `src/answer.rs` | answers: accept, separate, set open |
 | `src/feeder.rs` | feeders between sources and open points |
+| `src/survey.rs` | the survey of line ends: nearest per kind, to set reach from |
 | `src/geom.rs` | distances and the grid |
-| `tests/` | invented networks: one per behaviour (`network`, `feeders`, `answers`), every change seen at once (`state`), any order (`order`), hostile input (`hostile`) |
+| `tests/` | invented networks: one per behaviour (`network`, `feeders`, `answers`), every change seen at once (`state`), any order (`order`), hostile input (`hostile`), the survey (`survey`); generated networks against plain searches (`generated`, with `drawn/`) |
 | `examples/` | `check` (a small street, its questions and feeders), `street` (a large network, timed) |
 | `site/` | the guide (Zola); its Rust blocks and the README's run as doctests |
 
-`just ci` runs everything CI runs; `just site` serves the guide.
+`just ci` runs everything CI runs; `just soak` runs generated networks longer; `just site` serves the guide.
 
 ## Rules
 

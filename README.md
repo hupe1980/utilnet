@@ -69,6 +69,7 @@ The sector's own word goes in `kind`; the role decides how tracing treats it.
 | **Inferred connections** | at line ends by touch, near an object or near another line; at sites of points drawn within a set distance; at joints lines are drawn through. Each with its evidence and distance |
 | **Recorded connections** | what the data or a reviewer state, with who recorded it; never overridden by inference |
 | **Reach per kind** | a cable stops at a station's wall but at a house's point: no single snapping tolerance |
+| **Survey** | how far every line end stops from the nearest point of each kind and the nearest other line: set reach from the export, not from a guess |
 | **Always current** | every change shows in the next answer; nothing to re-run |
 | **Questions** | loose ends, several candidates, parts with no source or several, lengths shorter than the ends, mixed feeder labels; stable ids, most end users in doubt first |
 | **Answers** | link, separate, open a switch, accept; saved by id and replayed after the next import |

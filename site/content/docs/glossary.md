@@ -1,6 +1,6 @@
 +++
 title = "Glossary"
-description = "The terms of utilnet in one place, with the words other tools and sectors use for them: basis, reach, part, feeder, open point, dominator, consumers in doubt."
+description = "The terms of utilnet in one place, with the words other tools and sectors use for them: basis, reach, survey, part, feeder, open point, dominator, consumers in doubt."
 weight = 70
 
 [extra]
@@ -109,6 +109,11 @@ text = "Two elements answered as not joined: the connection between them goes an
 term = "Site"
 also = "assembly, coincident points"
 text = "Points drawn within a few millimetres of each other, such as PoP and OLT. With `Reach::sites(metres)`, points within that distance, one after another, are one site, and a line end reaching one joins each, up to eight. The sources of one site are one feed. `sites()` lists them."
+
+[[extra.terms]]
+term = "Survey"
+also = "gap analysis, snapping-distance study"
+text = "For every line end, the nearest point of each kind, the nearest other line end and the nearest other line, with distances. Measured before reach is set; joins nothing."
 
 [[extra.terms]]
 term = "Source"

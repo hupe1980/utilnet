@@ -19,7 +19,9 @@ time and memory out of proportion to the input is a bug.
 | Two separate feeds read as one site, hiding a several-sources question | only the sources of one site count as one feed; a source anywhere else in the part still asks |
 | A path or count through a joint that disagrees with the sources | the pieces of a line exist only for tracing; an open point does not cut it; tested against lines cut by hand |
 | An inference replacing what the data state | recorded connections are never replaced |
-| Answers that change with the order of the data | every answer is ordered by id; the strongest evidence of a pair wins; shuffled inputs are tested |
+| Answers that change with the order of the data | every answer is ordered by id; the strongest evidence of a pair wins; shuffled and generated networks are tested |
+| Check and tracing that disagree | an open source feeds in both; every answer is compared with plain searches on generated networks |
+| A survey that misreports or stalls | its distance is clamped to 1 mm … 100 m; it reads the drawing only and is compared with measuring every element |
 | Question ids that drift between imports | ids are built from your ids alone; part ids from the smallest id |
 | A question hidden by an acceptance nobody sees | `accepted()` lists every acceptance; accepted and asked together are every question |
 | A forged or stale answer replayed | `accept` refuses ids the current check does not ask, naming them escaped |

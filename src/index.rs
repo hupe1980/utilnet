@@ -31,12 +31,12 @@ pub(crate) struct Index {
     pub(crate) adjacent: Vec<Vec<usize>>,
     /// The part of each closed element (joined through closed elements); `NONE` for open elements and containers.
     pub(crate) part: Vec<usize>,
-    /// Per part root: its feeds, the sites holding closed sources in it and the closed sources at no site.
+    /// Per part root: its feeds, by site: the sources in it and the open sources joined to it.
     pub(crate) part_feeds: Vec<u32>,
     /// Per part root: its consumers, by weight.
     pub(crate) part_consumers: Vec<u64>,
     /// Per part root: the sources tracing reaches from inside it, by id (closed ones inside, open ones beside it).
-    part_reached: Vec<Vec<usize>>,
+    pub(crate) part_reached: Vec<Vec<usize>>,
     /// The feeder group of each member (closed, not a source, not a container); `NONE` otherwise.
     pub(crate) group: Vec<usize>,
     /// Steps from the nearest source; `NONE` when no source reaches it.
@@ -135,18 +135,20 @@ impl Index {
                 group[i] = find(&mut groot, i);
             }
         }
+        // An open source feeds the parts it is joined to, as tracing starts from it.
+        for l in net.all_links() {
+            for (s, x) in [(l.a, l.b), (l.b, l.a)] {
+                if source(s) && e[s].open && closed(x) {
+                    part_reached[part[x]].push(s);
+                    feeds.push((part[x], feed(s)));
+                }
+            }
+        }
         feeds.sort_unstable();
         feeds.dedup();
         let mut part_feeds = vec![0u32; n];
         for &(r, _) in &feeds {
             part_feeds[r] += 1;
-        }
-        for l in net.all_links() {
-            for (s, x) in [(l.a, l.b), (l.b, l.a)] {
-                if source(s) && e[s].open && closed(x) {
-                    part_reached[part[x]].push(s);
-                }
-            }
         }
         for list in &mut part_reached {
             list.sort_unstable_by_key(|&j| rank[j]);
@@ -263,14 +265,16 @@ impl Index {
             }
             return lost.into_iter().map(weight).fold(0, u64::saturating_add);
         }
-        let marked: std::collections::HashSet<usize> = set.iter().copied().collect();
+        // A source of a site with several stands for its site.
+        let node = |i: usize| if self.start[i] == NONE { i } else { self.starts_at + self.start[i] };
+        let marked: std::collections::HashSet<usize> = set.iter().map(|&i| node(i)).collect();
         // Whether a strict dominator of each element visited is marked, remembered along the way.
         let mut covered: HashMap<usize, bool> = HashMap::new();
         let n = self.idom.len();
         let mut total = 0u64;
         for &d in &marked {
             if self.idom[d] == NONE {
-                if consumer(&d) {
+                if d < net.elements.len() && consumer(&d) {
                     total = total.saturating_add(weight(d));
                 }
                 continue;
@@ -632,6 +636,22 @@ fn dominators(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Coord, Element, Reach};
+
+    #[test]
+    fn a_source_at_a_site_carries_its_site_in_behind_any() {
+        let mut net = Network::new();
+        net.add(Element::point("A", Role::Source, "source", Coord::new(0.0, 0.0))).unwrap();
+        net.add(Element::point("B", Role::Source, "source", Coord::new(0.005, 0.0))).unwrap();
+        net.add(Element::line("C", "cable", vec![Coord::new(0.0, 0.0), Coord::new(10.0, 0.0)])).unwrap();
+        net.add(Element::point("H", Role::Consumer, "house", Coord::new(10.0, 0.0))).unwrap();
+        net.set_reach(Reach::new().sites(0.01));
+        let (a, b) = (net.index_of("A").unwrap(), net.index_of("B").unwrap());
+        let ix = net.index();
+        assert_eq!(ix.behind_count(a), 1);
+        assert_eq!(ix.behind_any(&net, &[a]), 1);
+        assert_eq!(ix.behind_any(&net, &[a, b]), 1, "one site, counted once");
+    }
 
     /// Brute force: `w` is behind `blocked` when `w` is reached from the sources, and not once all of `blocked` are.
     fn behind_brute(
