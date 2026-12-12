@@ -32,7 +32,7 @@ and from stated feeders. The ones that leave the most consumers in doubt come fi
 | `loose-end:<line>:start` | this end of the line joins nothing | the line |
 | `several-candidates:<line>:end` | this end could join several; nothing is joined | the line, then up to eight candidates nearest first |
 | `no-source:<smallest id>` | no source feeds this part | every element of the part, by id |
-| `several-sources:<smallest source>` | several sources feed this part with no open point between them | the sources, by id |
+| `several-sources:<smallest source>` | sources at several places feed this part with no open point between them; the sources of one [site](@/docs/connections.md#sites) are one | the sources, by id |
 | `shorter-than-ends:<line>` | the recorded length is shorter than the straight distance between its ends | the line |
 | `mixed-feeders:<feeder id>` | the elements of one feeder state different feeders | the elements against the majority, by id |
 
@@ -44,12 +44,12 @@ Each consumer counts by its weight: 1 unless set with `with_weight`, so a house 
 
 | Question | Counts |
 |---|---|
-| inference (loose end, several candidates) | the consumers of the parts its elements touch, when no source or several sources feed them |
+| inference (loose end, several candidates) | the consumers of the parts its elements touch, when no source or several feed them |
 | no source, several sources | the consumers of the part |
 | mixed feeders | the consumers behind the elements that disagree, each once |
 | length | none |
 
-A loose end in a part fed by exactly one source counts zero: whatever the answer, the consumers keep their source. A
+A loose end in a part fed by exactly one source, or one site, counts zero: whatever the answer, the consumers keep their source. A
 part whose several-sources question is [accepted](@/docs/answers.md#a-meshed-part) counts as fed.
 
 ## Stated feeders, a second opinion

@@ -1,6 +1,6 @@
 [package]
 name = "utilnet"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Utility network topology from GIS data for electricity, fibre, gas, water and heat: connections inferred with their evidence, questions instead of guesses, answers that survive re-import, tracing and feeders"

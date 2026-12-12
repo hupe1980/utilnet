@@ -135,6 +135,31 @@ fn cases() -> Vec<Case> {
             accept: vec![],
             by: vec![("HÜP1", "B", "answer:ana"), ("HÜP3", "E", "export")],
         },
+        // Two sources at one site feeding a ring through a closure, and a second site of two sources across an
+        // open point.
+        Case {
+            elements: vec![
+                Element::point("PoP", Role::Source, "source", c(0.0, 0.0)),
+                Element::point("UeP", Role::Source, "source", c(0.0, 0.005)),
+                Element::point("M", Role::Device, "closure", c(50.0, 0.0)),
+                Element::point("H1", Role::Consumer, "entry", c(100.0, 0.0)),
+                Element::point("H2", Role::Consumer, "entry", c(50.0, 40.0)).with_weight(3),
+                Element::point("X", Role::Device, "switch", c(150.0, 0.0)).with_open(true),
+                Element::point("T1", Role::Source, "source", c(200.0, 0.0)),
+                Element::point("T2", Role::Source, "source", c(200.005, 0.0)),
+                Element::line("F", "fibre", vec![c(1.5, 0.0), c(100.0, 0.0)]),
+                Element::line("B", "fibre", vec![c(50.0, 0.0), c(50.0, 40.0)]),
+                Element::line("R", "fibre", vec![c(50.0, 40.0), c(0.0, 40.0), c(0.0, 1.5)]),
+                Element::line("G", "fibre", vec![c(100.0, 0.0), c(150.0, 0.0)]),
+                Element::line("K", "fibre", vec![c(150.0, 0.0), c(198.5, 0.0)]),
+            ],
+            links: vec![],
+            places: vec![],
+            reach: Reach::new().object("source", 3.0).sites(0.01).through("closure"),
+            apart: vec![],
+            accept: vec![],
+            by: vec![],
+        },
     ]
 }
 
@@ -259,6 +284,16 @@ fn the_answered_case_is_answered() {
     assert_eq!(net.separations(), [("C1", "K2"), ("C2", "K2"), ("C4", "K1")]);
     let asked: Vec<String> = net.check().into_iter().map(|q| q.id).collect();
     assert_eq!(asked, ["no-source:C4", "mixed-feeders:C4", "shorter-than-ends:C1"]);
+}
+
+#[test]
+fn the_case_of_sites_of_sources_has_one_feed_each() {
+    let case = &cases()[7];
+    let net = build(case, &(0..case.elements.len()).collect::<Vec<_>>());
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    assert_eq!(net.count_behind("UeP").unwrap(), 4);
+    assert_eq!(net.feeders().len(), 2);
+    assert!(net.feeders().iter().all(|f| f.is_complete()));
 }
 
 #[test]

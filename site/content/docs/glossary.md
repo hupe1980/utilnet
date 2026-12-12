@@ -108,7 +108,7 @@ text = "Two elements answered as not joined: the connection between them goes an
 [[extra.terms]]
 term = "Site"
 also = "assembly, coincident points"
-text = "Points drawn within a few millimetres of each other, such as PoP and OLT. With `Reach::sites(metres)`, points within that distance, one after another, are one site, and a line end reaching one joins each, up to eight. `sites()` lists them."
+text = "Points drawn within a few millimetres of each other, such as PoP and OLT. With `Reach::sites(metres)`, points within that distance, one after another, are one site, and a line end reaching one joins each, up to eight. The sources of one site are one feed. `sites()` lists them."
 
 [[extra.terms]]
 term = "Source"

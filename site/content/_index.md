@@ -44,7 +44,7 @@ a = "Link what is joined, separate what is not, set the normally open switch ope
 
 [[extra.faq]]
 q = "My export draws PoP and OLT, or a transformer and its switchgear, a few millimetres apart. What happens?"
-a = "By default a cable ending there is a several-candidates question, because points stacked by mistake look the same. Switch on sites with Reach::sites(0.01): points within a centimetre of each other are one site, a cable that reaches one of them by touch or within reach joins each, and tracing passes through the site. net.sites() lists the sites for a map."
+a = "By default a cable ending there is a several-candidates question, because points stacked by mistake look the same. Switch on sites with Reach::sites(0.01): points within a centimetre of each other are one site, a cable that reaches one of them by touch or within reach joins each, and tracing passes through the site. Several sources at one site, such as a PoP and its handover point, are one feed: no several-sources question, and the homes behind the site count behind each of them. net.sites() lists the sites for a map."
 
 [[extra.faq]]
 q = "Cables are drawn through joints instead of ending there. Can utilnet join them?"

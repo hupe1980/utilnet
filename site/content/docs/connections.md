@@ -91,7 +91,9 @@ Some exports draw each piece of equipment at one place as its own point: PoP and
 splitter, transformer and switchgear, a few millimetres apart. With `Reach::sites(0.01)`, points within a centimetre of
 each other, one after another, are one site. A line end that reaches one of them, by touch or within reach, joins
 every one, each with its own distance. Which of them the cable enters is left open: tracing passes through the site,
-and none of its points alone carries what lies behind it.
+and none of its points alone carries what lies behind it. Sources are the exception: the sources of one site, such as
+a PoP and its handover point, are one feed. They raise no `several-sources` question, and what hangs on the site hangs
+on each of them.
 
 A line end reaching two sites, or a site and another object, is a question; so is a site of more than eight points,
 which is no site but a crowd. Without sites, several points at one end are a `several-candidates` question, which is
@@ -109,6 +111,25 @@ fn main() -> Result<(), utilnet::Error> {
     assert_eq!(net.sites(), [["OLT", "PoP"]]);
     let at_f: Vec<&str> = net.neighbours("F")?.into_iter().map(|(id, _)| id).collect();
     assert_eq!(at_f, ["OLT", "PoP"]); // both, though only the PoP's kind has a reach
+    Ok(())
+}
+```
+
+Two sources at one site feed as one:
+
+```rust
+use utilnet::{Coord, Element, Network, Reach, Role};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    net.add(Element::point("PoP", Role::Source, "source", Coord::new(0.0, 0.0)))?;
+    net.add(Element::point("UeP", Role::Source, "source", Coord::new(0.005, 0.0)))?;
+    net.add(Element::point("H", Role::Consumer, "home", Coord::new(80.0, 0.0)))?;
+    net.add(Element::line("C", "cable", vec![Coord::new(1.5, 0.0), Coord::new(80.0, 0.0)]))?;
+    net.set_reach(Reach::new().object("source", 3.0).sites(0.01));
+    assert!(net.check().is_empty()); // no several-sources question
+    assert_eq!(net.consumers_behind("UeP")?, ["H"]);
+    assert!(net.feeders()[0].is_complete());
     Ok(())
 }
 ```

@@ -26,7 +26,8 @@ pub enum QuestionKind {
     SeveralCandidates,
     /// A connected part that no source feeds.
     NoSource,
-    /// A connected part with several sources and no open point between them.
+    /// A connected part fed from several places with no open point between them: sources at different
+    /// [sites](crate::Reach::sites), or at none. The sources of one site are one feed.
     SeveralSources,
     /// A recorded length shorter than the straight distance between the line's ends.
     ShorterThanEnds {
@@ -56,7 +57,7 @@ pub struct Question {
     /// Where, if it is about one place.
     pub at: Option<Coord>,
     /// How many consumers it leaves in doubt, each counted by its [weight](crate::Element::weight): those in parts that
-    /// no source or several sources feed, or those behind the elements that state another feeder. Answer the questions
+    /// no source feeds or several feed, or those behind the elements that state another feeder. Answer the questions
     /// with the most first.
     pub consumers: u64,
 }
@@ -99,7 +100,7 @@ impl fmt::Display for Question {
 #[derive(Clone, Debug)]
 pub(crate) struct Asked {
     questions: Vec<Question>,
-    /// Per question about connections, the parts it touches that no source or several sources feed; `None` for
+    /// Per question about connections, the parts it touches that no source feeds or several feed; `None` for
     /// questions whose consumers do not depend on other answers.
     parts: Vec<Option<Vec<usize>>>,
     /// Question id → position.
@@ -110,8 +111,8 @@ impl Network {
     /// Everything the data leave open and no answer has settled, most consumers in doubt first, then by id.
     ///
     /// - the line ends inference could not settle ([`set_reach`](Network::set_reach)),
-    /// - parts without a source, and parts with several sources and no open point between them (an open point
-    ///   separates parts),
+    /// - parts without a source, and parts fed from several sites or sources with no open point between them (an open
+    ///   point separates parts; the sources of one [site](crate::Reach::sites) are one feed),
     /// - recorded lengths shorter than the distance between a line's ends,
     /// - feeders whose elements state different feeders ([`Element::feeder`](crate::Element::feeder)).
     ///
@@ -169,7 +170,7 @@ impl Network {
             members.sort_unstable_by_key(|&i| ix.rank[i]);
             let sources: Vec<usize> =
                 members.iter().copied().filter(|&i| e[i].role == Role::Source).collect();
-            match sources.len() {
+            match ix.part_feeds[ix.part[members[0]]] {
                 0 => out.push(Question {
                     id: format!("no-source:{}", e[members[0]].id),
                     kind: QuestionKind::NoSource,
@@ -214,7 +215,7 @@ impl Network {
                 for id in &q.elements {
                     let Some(&i) = self.by_id.get(id) else { continue };
                     let p = ix.part[i];
-                    if p != NONE && !seen.contains(&p) && ix.part_sources[p] != 1 {
+                    if p != NONE && !seen.contains(&p) && ix.part_feeds[p] != 1 {
                         seen.push(p);
                     }
                 }

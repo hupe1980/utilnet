@@ -31,8 +31,9 @@ pub struct Feeder {
 }
 
 impl Feeder {
-    /// Fed and no open question: ready to calculate. A feeder with several sources is complete only once its
-    /// several-sources question is [accepted](Network::accept) as meshed on purpose.
+    /// Fed and no open question: ready to calculate. A feeder fed from several places is complete only once its
+    /// several-sources question is [accepted](Network::accept) as meshed on purpose; the sources of one
+    /// [site](crate::Reach::sites) are one feed and ask nothing.
     pub fn is_complete(&self) -> bool {
         !self.sources.is_empty() && self.questions.is_empty()
     }

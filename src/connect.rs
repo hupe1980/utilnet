@@ -131,9 +131,10 @@ impl Reach {
     ///
     /// For exports that draw each piece of equipment at a site as its own point (PoP and OLT, transformer and
     /// switchgear); a centimetre is typical. Which of them the cable enters stays open; tracing says what holds for
-    /// all of them. A line end reaching two sites, or a site and another object, is a question, and so is a site of
-    /// more than [`CANDIDATES`] points. [`Network::sites`] lists the sites. Off unless set, so that points stacked by
-    /// mistake stay a question.
+    /// all of them. The sources of one site are one feed: they raise no several-sources question, and what hangs on
+    /// the site hangs on each of them. A line end reaching two sites, or a site and another object, is a question,
+    /// and so is a site of more than [`CANDIDATES`] points. [`Network::sites`] lists the sites. Off unless set, so
+    /// that points stacked by mistake stay a question.
     pub fn sites(mut self, metres: f64) -> Reach {
         self.sites = Some(self::metres(metres).max(TOUCH));
         self
@@ -181,6 +182,8 @@ pub(crate) struct Inference {
     pub(crate) questions: Vec<Question>,
     /// The sites: two to `CANDIDATES` points each, by id, ordered by their first member.
     pub(crate) sites: Vec<Vec<usize>>,
+    /// The site of each element, its position in `sites`; `NONE` at no site.
+    pub(crate) site: Vec<usize>,
     /// Where an inferred partner meets a line, in metres from the line's start, keyed (line, partner); only when
     /// kinds are passed through.
     pub(crate) along: HashMap<(usize, usize), f64>,
@@ -537,7 +540,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
             }
         }
     }
-    Inference { rank, links, questions, sites, along }
+    Inference { rank, links, questions, sites, site, along }
 }
 
 /// A question about a line end with several candidates, already sorted nearest first.

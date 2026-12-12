@@ -87,5 +87,6 @@ fn main() -> Result<(), utilnet::Error> {
 
 Sources and containers are not elements of a feeder: a station feeds several. A part no source feeds is listed too,
 with no source, so nothing goes missing. A feeder is complete when a source feeds it and no open question touches it:
-what a power-flow tool can take as it is. Several sources raise a question; [accept](@/docs/answers.md#a-meshed-part)
-it if the feeder runs meshed on purpose.
+what a power-flow tool can take as it is. Sources at several places raise a question;
+[accept](@/docs/answers.md#a-meshed-part) it if the feeder runs meshed on purpose. Sources at one
+[site](@/docs/connections.md#sites) are one feed.

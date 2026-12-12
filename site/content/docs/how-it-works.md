@@ -54,8 +54,9 @@ a duct. See [Connections and evidence](@/docs/connections.md).
 An **open point** is a switch, fuse or valve that is open. It separates the network: tracing reaches it and stops.
 A switch that is open is still fed from both sides.
 
-A **part** is what hangs together through closed elements. A part with no source cannot be supplied; a part with
-several sources and no open point between them is a meshed or mis-joined network. Both are questions.
+A **part** is what hangs together through closed elements. A part with no source cannot be supplied; a part fed from
+several places with no open point between them is a meshed or mis-joined network. Both are questions. Sources at one
+site count as one place.
 
 A **feeder** is what hangs together behind its sources up to the open points: what an electricity operator calls a
 feeder or *Abgang*, and the ArcGIS Utility Network a *subnetwork*. utilnet lists every feeder with its sources, its

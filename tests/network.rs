@@ -704,3 +704,129 @@ fn a_separated_member_of_a_site_is_not_joined() {
     let at_f: Vec<_> = net.neighbours("F").unwrap().into_iter().map(|n| n.0).collect();
     assert_eq!(at_f, ["H", "PoP"]);
 }
+
+// Sources at one site.
+
+/// PoP and its handover point UeP 5 mm apart, both sources; a cable C from 1.5 m before them to a home H.
+fn site_of_sources(sites: bool) -> Network {
+    let mut net = Network::new();
+    net.add(Element::point("PoP", Role::Source, "source", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("UeP", Role::Source, "source", c(0.005, 0.0))).unwrap();
+    net.add(Element::point("H", Role::Consumer, "entry", c(80.0, 0.0))).unwrap();
+    net.add(Element::line("C", "cable", vec![c(1.5, 0.0), c(80.0, 0.0)])).unwrap();
+    let reach = Reach::new().object("source", 3.0);
+    net.set_reach(if sites { reach.sites(0.01) } else { reach });
+    net
+}
+
+#[test]
+fn the_sources_of_one_site_are_one_feed() {
+    let net = site_of_sources(true);
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    let feeders = net.feeders();
+    assert_eq!(feeders.len(), 1);
+    assert_eq!(feeders[0].sources, ["PoP", "UeP"]);
+    assert!(feeders[0].is_complete());
+    // What hangs on the site hangs on each of its sources.
+    for source in ["PoP", "UeP"] {
+        assert_eq!(net.consumers_behind(source).unwrap(), ["H"], "{source}");
+        assert_eq!(net.count_behind(source).unwrap(), 1, "{source}");
+    }
+    assert_eq!(net.sources_of("H").unwrap(), ["PoP", "UeP"]);
+    assert_eq!(net.path_to_source("H").unwrap().unwrap(), ["H", "C", "PoP"]);
+}
+
+#[test]
+fn a_source_elsewhere_in_the_part_still_asks() {
+    let mut net = site_of_sources(true);
+    net.add(Element::line("C2", "cable", vec![c(80.0, 0.0), c(160.0, 0.0)])).unwrap();
+    net.add(Element::point("S2", Role::Source, "source", c(160.0, 0.0))).unwrap();
+    let q = net.check().into_iter().find(|q| q.id == "several-sources:PoP").unwrap();
+    assert_eq!(q.elements, ["PoP", "S2", "UeP"]);
+    assert_eq!(q.consumers, 1);
+    // S2 still feeds H without the site.
+    assert!(net.consumers_behind("PoP").unwrap().is_empty());
+    assert_eq!(net.count_behind("UeP").unwrap(), 0);
+}
+
+#[test]
+fn without_sites_two_sources_still_ask() {
+    let mut net = site_of_sources(false);
+    net.link("C", "PoP").unwrap();
+    net.link("C", "UeP").unwrap();
+    assert_eq!(ids(&net.check()), ["several-sources:PoP"]);
+}
+
+#[test]
+fn a_loose_end_in_a_part_with_one_feed_leaves_no_one_in_doubt() {
+    let mut net = site_of_sources(true);
+    net.add(Element::line("L", "cable", vec![c(80.0, 0.0), c(80.0, 30.0)])).unwrap();
+    let questions = net.check();
+    assert_eq!(ids(&questions), ["loose-end:L:end"]);
+    assert_eq!(questions[0].consumers, 0);
+}
+
+#[test]
+fn an_open_source_at_a_site_counts_with_it() {
+    let mut net = site_of_sources(true);
+    net.set_open("UeP", true).unwrap();
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    assert_eq!(net.count_behind("UeP").unwrap(), 1);
+    assert_eq!(net.count_behind("PoP").unwrap(), 1);
+}
+
+#[test]
+fn two_sites_of_sources_in_one_part_ask() {
+    let mut net = site_of_sources(true);
+    net.add(Element::point("S2", Role::Source, "source", c(160.0, 0.0))).unwrap();
+    net.add(Element::point("S3", Role::Source, "source", c(160.0, 0.005))).unwrap();
+    net.add(Element::line("C2", "cable", vec![c(80.0, 0.0), c(158.5, 0.0)])).unwrap();
+    let q = net.check().into_iter().find(|q| q.kind == QuestionKind::SeveralSources).unwrap();
+    assert_eq!(q.id, "several-sources:PoP");
+    assert_eq!(q.elements, ["PoP", "S2", "S3", "UeP"]);
+    assert_eq!(net.sites(), [["PoP", "UeP"], ["S2", "S3"]]);
+}
+
+#[test]
+fn a_crowd_of_sources_is_no_site_and_asks() {
+    let mut net = Network::new();
+    for k in 0..=CANDIDATES {
+        net.add(Element::point(format!("P{k}"), Role::Source, "source", c(k as f64 * 0.005, 0.0))).unwrap();
+    }
+    net.add(Element::line("F", "fibre", vec![c(0.0, 1.0), c(0.0, 50.0)])).unwrap();
+    for k in 0..=CANDIDATES {
+        net.link("F", &format!("P{k}")).unwrap();
+    }
+    net.set_reach(Reach::new().sites(0.01));
+    assert!(net.sites().is_empty());
+    assert!(net.check().iter().any(|q| q.id == "several-sources:P0"), "{:?}", net.check());
+}
+
+#[test]
+fn a_site_of_two_sources_traces_as_one_source() {
+    // PoP (and UeP) — F through closure M — H1, a branch B at M to H2, and a ring R from H2 back to the site.
+    let build = |both: bool| {
+        let mut net = Network::new();
+        net.add(Element::point("PoP", Role::Source, "source", c(0.0, 0.0))).unwrap();
+        let role = if both { Role::Source } else { Role::Device };
+        net.add(Element::point("UeP", role, "source", c(0.0, 0.005))).unwrap();
+        net.add(Element::point("M", Role::Device, "closure", c(50.0, 0.0))).unwrap();
+        net.add(Element::point("H1", Role::Consumer, "entry", c(100.0, 0.0))).unwrap();
+        net.add(Element::point("H2", Role::Consumer, "entry", c(50.0, 40.0)).with_weight(3)).unwrap();
+        net.add(Element::line("F", "fibre", vec![c(1.5, 0.0), c(100.0, 0.0)])).unwrap();
+        net.add(Element::line("B", "fibre", vec![c(50.0, 0.0), c(50.0, 40.0)])).unwrap();
+        net.add(Element::line("R", "fibre", vec![c(50.0, 40.0), c(0.0, 40.0), c(0.0, 1.5)])).unwrap();
+        net.set_reach(Reach::new().object("source", 3.0).sites(0.01).through("closure"));
+        net
+    };
+    let (two, one) = (build(true), build(false));
+    assert!(two.check().is_empty(), "{:?}", two.check());
+    for e in one.elements().filter(|e| e.id != "UeP") {
+        let id = e.id.as_str();
+        assert_eq!(two.path_to_source(id).unwrap(), one.path_to_source(id).unwrap(), "{id}");
+        assert_eq!(two.consumers_behind(id).unwrap(), one.consumers_behind(id).unwrap(), "{id}");
+        assert_eq!(two.count_behind(id).unwrap(), one.count_behind(id).unwrap(), "{id}");
+    }
+    assert_eq!(two.count_behind("UeP").unwrap(), two.count_behind("PoP").unwrap());
+    assert_eq!(two.count_behind("PoP").unwrap(), 4);
+}

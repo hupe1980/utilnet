@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (2026-12-12)
+
+A hard cut in behaviour, no call changes: the sources of one site feed as one. From trasse's use of 0.4.
+
+### Changed (breaking)
+
+- With `Reach::sites` set, the sources of one site, such as a PoP and its handover point, are one feed. A part fed
+  only by them raises no `several-sources` question and leaves no consumer in doubt, and its feeder is complete. A
+  source at another site or at none in the same part still asks, with the same id and elements as before.
+- `consumers_behind` and `count_behind` of such a source give what hangs on the whole site, not nothing.
+
 ## 0.4.0 (2026-12-12)
 
 A hard cut: tracing names the joints a cable is drawn through, and sites form within a distance for every reach rule.

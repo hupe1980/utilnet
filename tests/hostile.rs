@@ -243,6 +243,28 @@ fn absurd_site_distances_are_bounded() {
 }
 
 #[test]
+fn ten_thousand_sites_of_eight_sources_are_cheap() {
+    let mut net = Network::new();
+    for s in 0..10_000 {
+        let x = s as f64 * 100.0;
+        for k in 0..8 {
+            net.add(Element::point(format!("S{s}-{k}"), Role::Source, "source", c(x, k as f64 * 0.001)))
+                .unwrap();
+        }
+        net.add(Element::line(format!("C{s}"), "cable", vec![c(x + 1.0, 0.0), c(x + 50.0, 0.0)])).unwrap();
+        net.add(Element::point(format!("H{s}"), Role::Consumer, "house", c(x + 50.0, 0.0))).unwrap();
+    }
+    let start = Instant::now();
+    net.set_reach(Reach::new().object("source", 2.0).sites(0.01));
+    let questions = net.check();
+    let total: u64 = net.elements().map(|e| net.count_behind(&e.id).unwrap()).sum();
+    assert!(start.elapsed() < limit(1000), "{:?}", start.elapsed());
+    assert!(questions.is_empty(), "{:?}", &questions[..1]);
+    // Each house is behind its cable, itself and each of the eight sources of its site.
+    assert_eq!(total, 10_000 * 10);
+}
+
+#[test]
 fn tracing_a_long_line_through_many_points_with_many_tees_is_cheap() {
     // 100,000 vertices, a closure on every tenth, a tee beside every tenth between them, a house on each.
     let mut net = Network::new();

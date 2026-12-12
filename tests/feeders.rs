@@ -168,3 +168,16 @@ fn a_wrong_label_counts_the_consumers_behind_it_once() {
     assert_eq!(q.consumers, 4);
     assert_eq!(q.consumers, net.count_behind("C2").unwrap());
 }
+
+#[test]
+fn a_feeder_from_two_sources_at_one_site_is_complete() {
+    let mut net = Network::new();
+    net.add(Element::point("T1", Role::Source, "transformer", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("T2", Role::Source, "transformer", c(0.0, 0.004))).unwrap();
+    street(&mut net, "E", 3, false, None);
+    net.set_reach(Reach::new().sites(0.01));
+    let feeders = net.feeders();
+    assert_eq!(feeders.len(), 1);
+    assert_eq!(feeders[0].sources, ["T1", "T2"]);
+    assert!(feeders[0].is_complete(), "{:?}", feeders[0]);
+}

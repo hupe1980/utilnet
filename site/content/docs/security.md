@@ -16,6 +16,7 @@ time and memory out of proportion to the input is a bug.
 | An answer that does not show yet | inference follows every change; nothing has to be run again |
 | Stacked duplicates joined silently as a site | sites are off unless set; more than eight points are a crowd and stay a question; two sites in reach ask |
 | Points chained into a site far wider than its distance | the same eight-point limit; `sites()` lists every site for review |
+| Two separate feeds read as one site, hiding a several-sources question | only the sources of one site count as one feed; a source anywhere else in the part still asks |
 | A path or count through a joint that disagrees with the sources | the pieces of a line exist only for tracing; an open point does not cut it; tested against lines cut by hand |
 | An inference replacing what the data state | recorded connections are never replaced |
 | Answers that change with the order of the data | every answer is ordered by id; the strongest evidence of a pair wins; shuffled inputs are tested |

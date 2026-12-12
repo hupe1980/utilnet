@@ -2,7 +2,7 @@
 //!
 //! Everything is ordered by id, so that no answer depends on the order in which elements were added.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::OnceLock;
 
 use crate::check::Asked;
@@ -31,8 +31,8 @@ pub(crate) struct Index {
     pub(crate) adjacent: Vec<Vec<usize>>,
     /// The part of each closed element (joined through closed elements); `NONE` for open elements and containers.
     pub(crate) part: Vec<usize>,
-    /// Per part root: closed sources and consumers in it.
-    pub(crate) part_sources: Vec<u32>,
+    /// Per part root: its feeds, the sites holding closed sources in it and the closed sources at no site.
+    pub(crate) part_feeds: Vec<u32>,
     /// Per part root: its consumers, by weight.
     pub(crate) part_consumers: Vec<u64>,
     /// Per part root: the sources tracing reaches from inside it, by id (closed ones inside, open ones beside it).
@@ -50,8 +50,13 @@ pub(crate) struct Index {
     /// The dominator tree below a virtual root that feeds every source: `idom` per node, `NONE` if unreached.
     idom: Vec<usize>,
     dominated: Vec<Vec<usize>>,
-    /// Per node, the consumers that lose every source without it, by weight.
+    /// Per node, the consumers that lose every source without it, by weight. Nodes from `starts_at` on are the
+    /// sites of several sources, each started as one.
     behind_count: Vec<u64>,
+    /// Per element, its site's start if it is a source at a site with other sources; `NONE` otherwise.
+    start: Vec<usize>,
+    /// The node of the first site start in the tracing graph's dominator tree.
+    starts_at: usize,
     /// Per element, the same: for a cut line, without the whole line.
     count: Vec<u64>,
     /// When lines are cut: the dominator tree of the element graph, for what a whole cut line carries.
@@ -107,7 +112,11 @@ impl Index {
         }
         let mut part = vec![NONE; n];
         let mut group = vec![NONE; n];
-        let (mut part_sources, mut part_consumers) = (vec![0u32; n], vec![0u64; n]);
+        let site = &net.inference().site;
+        // A source's feed: its site, or itself at no site.
+        let feed = |i: usize| if site[i] == NONE { i } else { n + site[i] };
+        let mut feeds: Vec<(usize, usize)> = Vec::new();
+        let mut part_consumers = vec![0u64; n];
         let mut part_reached: Vec<Vec<usize>> = vec![Vec::new(); n];
         for i in 0..n {
             if closed(i) {
@@ -115,7 +124,7 @@ impl Index {
                 part[i] = r;
                 match e[i].role {
                     Role::Source => {
-                        part_sources[r] += 1;
+                        feeds.push((r, feed(i)));
                         part_reached[r].push(i);
                     }
                     Role::Consumer => part_consumers[r] = part_consumers[r].saturating_add(weight(i)),
@@ -125,6 +134,12 @@ impl Index {
             if member(i) {
                 group[i] = find(&mut groot, i);
             }
+        }
+        feeds.sort_unstable();
+        feeds.dedup();
+        let mut part_feeds = vec![0u32; n];
+        for &(r, _) in &feeds {
+            part_feeds[r] += 1;
         }
         for l in net.all_links() {
             for (s, x) in [(l.a, l.b), (l.b, l.a)] {
@@ -139,8 +154,23 @@ impl Index {
         }
 
         // Every source starts; an open element is entered and not left, unless it is a start.
+        // The sources of a site with several start as one; the others alone.
         let mut sources: Vec<usize> = (0..n).filter(|&i| source(i)).collect();
         sources.sort_unstable_by_key(|&i| rank[i]);
+        let mut at_site: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &s in &sources {
+            if site[s] != NONE {
+                at_site.entry(site[s]).or_default().push(s);
+            }
+        }
+        let starts: Vec<Vec<usize>> = at_site.into_values().filter(|m| m.len() > 1).collect();
+        let mut start = vec![NONE; n];
+        for (k, members) in starts.iter().enumerate() {
+            for &s in members {
+                start[s] = k;
+            }
+        }
+        let alone: Vec<usize> = sources.iter().copied().filter(|&s| start[s] == NONE).collect();
         let pieces = Pieces::build(net, &rank, &adjacent);
         let graph = pieces.graph.as_deref().unwrap_or(&adjacent);
         let nodes = graph.len();
@@ -171,14 +201,16 @@ impl Index {
             steps[o] = steps[o].min(s);
         }
 
-        let (idom, dominated) = dominators(nodes, &sources, graph, passes);
+        let (idom, dominated) = dominators(nodes, &alone, &starts, graph, passes);
         let consumer = |v: usize| if v < n && e[v].role == Role::Consumer { weight(v) } else { 0 };
         let behind_count = counts(&idom, &dominated, consumer);
+        // A source of a site with several carries what the site carries.
+        let mut count: Vec<u64> =
+            (0..n).map(|i| behind_count[if start[i] == NONE { i } else { nodes + start[i] }]).collect();
         // A cut line is lost as a whole: what it carries is read from the element graph, where it is one node. Its
         // pieces alone would miss what a ring feeds past each of them.
-        let mut count = behind_count[..n].to_vec();
         let lines = pieces.graph.is_some().then(|| {
-            let (idom, dominated) = dominators(n, &sources, &adjacent, |v| source(v) || !e[v].open);
+            let (idom, dominated) = dominators(n, &alone, &starts, &adjacent, |v| source(v) || !e[v].open);
             let whole = counts(&idom, &dominated, consumer);
             for &line in pieces.of.keys() {
                 count[line] = whole[line];
@@ -189,7 +221,7 @@ impl Index {
             rank,
             adjacent,
             part,
-            part_sources,
+            part_feeds,
             part_consumers,
             part_reached,
             group,
@@ -200,6 +232,8 @@ impl Index {
             idom,
             dominated,
             behind_count,
+            start,
+            starts_at: nodes,
             count,
             lines,
             asked: OnceLock::new(),
@@ -319,6 +353,10 @@ impl Index {
                     subtree(dominated, i)
                 }
             }
+            _ if self.start[i] != NONE => subtree(&self.dominated, self.starts_at + self.start[i])
+                .into_iter()
+                .filter(|&v| v < n)
+                .collect(),
             _ if self.idom[i] == NONE => Vec::new(),
             _ => subtree(&self.dominated, i).into_iter().filter(|&v| v < n).collect(),
         }
@@ -469,27 +507,62 @@ fn subtree(dominated: &[Vec<usize>], start: usize) -> Vec<usize> {
 /// The dominator tree of the network seen from a virtual root that feeds every source, after Cooper, Harvey and
 /// Kennedy, "A Simple, Fast Dominance Algorithm" (2001). `v` dominates `w` when every way from a source to `w` passes
 /// `v`. A way leaves an element only if `passes` it.
+///
+/// Each group of `starts` (the sources of one site) is one node, `n + k` for the `k`th: every way into or out of
+/// one of them goes through it, and its members hang on it alone. The root feeds it and each source `alone`. The tree
+/// has `n + starts.len()` nodes; the root is the next number.
 fn dominators(
     n: usize,
-    sources: &[usize],
+    alone: &[usize],
+    starts: &[Vec<usize>],
     adjacent: &[Vec<usize>],
     passes: impl Fn(usize) -> bool,
 ) -> (Vec<usize>, Vec<Vec<usize>>) {
-    let root = n;
+    let nodes = n + starts.len();
+    let root = nodes;
+    let first: Vec<usize> = alone.iter().copied().chain(n..nodes).collect();
+    // With sites of sources: the graph with each site contracted, its members leaves below it. Built only then.
+    let contracted: Option<Vec<Vec<usize>>> = (!starts.is_empty()).then(|| {
+        let mut of = vec![NONE; n];
+        for (k, members) in starts.iter().enumerate() {
+            for &m in members {
+                of[m] = n + k;
+            }
+        }
+        let map = |w: usize| if of[w] == NONE { w } else { of[w] };
+        let mut out: Vec<Vec<usize>> = vec![Vec::new(); nodes];
+        for v in (0..n).filter(|&v| of[v] == NONE) {
+            out[v] = adjacent[v].iter().map(|&w| map(w)).collect();
+            out[v].sort_unstable();
+            out[v].dedup();
+        }
+        for (k, members) in starts.iter().enumerate() {
+            let mut list: Vec<usize> = members.clone();
+            for &m in members {
+                list.extend(adjacent[m].iter().map(|&w| map(w)).filter(|&w| w != n + k));
+            }
+            list[members.len()..].sort_unstable();
+            list.dedup();
+            out[n + k] = list;
+        }
+        out
+    });
     let successors = |v: usize| -> &[usize] {
         if v == root {
-            sources
-        } else if passes(v) {
-            &adjacent[v]
-        } else {
+            &first
+        } else if v < n && !passes(v) {
             &[]
+        } else if let Some(graph) = &contracted {
+            &graph[v]
+        } else {
+            &adjacent[v]
         }
     };
 
     // Reverse postorder by an iterative depth-first search: networks are deeper than any stack.
-    let mut order = vec![NONE; n + 1];
-    let mut postorder: Vec<usize> = Vec::with_capacity(n + 1);
-    let mut seen = vec![false; n + 1];
+    let mut order = vec![NONE; nodes + 1];
+    let mut postorder: Vec<usize> = Vec::with_capacity(nodes + 1);
+    let mut seen = vec![false; nodes + 1];
     let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
     seen[root] = true;
     while let Some(top) = stack.last_mut() {
@@ -509,19 +582,14 @@ fn dominators(
         }
     }
 
-    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n + 1];
-    for &s in sources {
-        predecessors[s].push(root);
-    }
-    for (v, list) in adjacent.iter().enumerate() {
-        if passes(v) {
-            for &w in list {
-                predecessors[w].push(v);
-            }
+    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); nodes + 1];
+    for v in 0..=nodes {
+        for &w in successors(v) {
+            predecessors[w].push(v);
         }
     }
 
-    let mut idom = vec![NONE; n + 1];
+    let mut idom = vec![NONE; nodes + 1];
     idom[root] = root;
     let intersect = |idom: &[usize], mut a: usize, mut b: usize| {
         while a != b {
@@ -551,13 +619,13 @@ fn dominators(
         }
     }
 
-    let mut dominated = vec![Vec::new(); n];
-    for v in 0..n {
+    let mut dominated = vec![Vec::new(); nodes];
+    for v in 0..nodes {
         if idom[v] != NONE && idom[v] != root {
             dominated[idom[v]].push(v);
         }
     }
-    idom.truncate(n);
+    idom.truncate(nodes);
     (idom, dominated)
 }
 
@@ -565,17 +633,17 @@ fn dominators(
 mod tests {
     use super::*;
 
-    /// Brute force: `w` is behind `v` when `w` is reached from the sources, and not once `v` is blocked.
+    /// Brute force: `w` is behind `blocked` when `w` is reached from the sources, and not once all of `blocked` are.
     fn behind_brute(
         n: usize,
         sources: &[usize],
         adjacent: &[Vec<usize>],
         open: &[bool],
-        v: usize,
+        blocked: &[usize],
     ) -> Vec<usize> {
-        let reach = |blocked: Option<usize>| {
+        let reach = |blocked: &[usize]| {
             let mut seen = vec![false; n];
-            let mut todo: Vec<usize> = sources.iter().copied().filter(|&s| Some(s) != blocked).collect();
+            let mut todo: Vec<usize> = sources.iter().copied().filter(|s| !blocked.contains(s)).collect();
             for &s in &todo {
                 seen[s] = true;
             }
@@ -584,7 +652,7 @@ mod tests {
                     continue;
                 }
                 for &y in &adjacent[x] {
-                    if !seen[y] && Some(y) != blocked {
+                    if !seen[y] && !blocked.contains(&y) {
                         seen[y] = true;
                         todo.push(y);
                     }
@@ -592,19 +660,19 @@ mod tests {
             }
             seen
         };
-        let (with, without) = (reach(None), reach(Some(v)));
+        let (with, without) = (reach(&[]), reach(blocked));
         (0..n).filter(|&w| with[w] && !without[w]).collect()
     }
 
     #[test]
     fn dominators_match_brute_force() {
-        // Small pseudo-random graphs with rings, open elements and several sources.
+        // Small pseudo-random graphs with rings, open elements, several sources, and sources grouped into sites.
         let mut seed = 7u64;
         let mut next = |m: usize| {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (seed >> 33) as usize % m
         };
-        for _ in 0..300 {
+        for round in 0..600 {
             let n = 2 + next(12);
             let mut adjacent = vec![Vec::new(); n];
             for _ in 0..next(2 * n) {
@@ -614,25 +682,44 @@ mod tests {
                     adjacent[b].push(a);
                 }
             }
-            let sources: Vec<usize> = (0..n).filter(|_| next(4) == 0).collect();
+            let sources: Vec<usize> = (0..n).filter(|_| next(3) == 0).collect();
             let open: Vec<bool> = (0..n).map(|_| next(5) == 0).collect();
+            // Every other round, the sources in pairs of a site each.
+            let starts: Vec<Vec<usize>> = if round % 2 == 0 {
+                Vec::new()
+            } else {
+                sources.chunks(2).filter(|c| c.len() == 2).map(<[usize]>::to_vec).collect()
+            };
+            let alone: Vec<usize> =
+                sources.iter().copied().filter(|s| !starts.iter().flatten().any(|x| x == s)).collect();
             let passes = |v: usize| sources.contains(&v) || !open[v];
-            let (idom, dominated) = dominators(n, &sources, &adjacent, passes);
-            for (v, &d) in idom.iter().enumerate() {
+            let (idom, dominated) = dominators(n, &alone, &starts, &adjacent, passes);
+            assert_eq!(idom.len(), n + starts.len());
+            for v in 0..idom.len() {
+                // A site's source hangs on its site alone and stands for it.
+                if let Some(k) = starts.iter().position(|m| m.contains(&v)) {
+                    assert_eq!(idom[v], n + k);
+                    continue;
+                }
                 let mut got = Vec::new();
-                if d != NONE {
+                if idom[v] != NONE {
                     let mut todo = vec![v];
                     while let Some(x) = todo.pop() {
-                        got.push(x);
+                        if x < n {
+                            got.push(x);
+                        }
                         todo.extend_from_slice(&dominated[x]);
                     }
                 }
                 got.sort_unstable();
-                assert_eq!(
-                    got,
-                    behind_brute(n, &sources, &adjacent, &open, v),
-                    "{adjacent:?} {sources:?} {open:?}"
-                );
+                // A site's sources are lost with it by definition; what it dominates is everything else.
+                let blocked = if v < n { vec![v] } else { starts[v - n].clone() };
+                let mut want = behind_brute(n, &sources, &adjacent, &open, &blocked);
+                if v >= n {
+                    got.retain(|x| !blocked.contains(x));
+                    want.retain(|x| !blocked.contains(x));
+                }
+                assert_eq!(got, want, "{adjacent:?} {sources:?} {starts:?} {open:?} {v}");
             }
         }
     }
