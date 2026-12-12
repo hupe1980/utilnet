@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 (2026-12-12)
+
+A hard cut: tracing names the joints a cable is drawn through, and sites form within a distance for every reach rule.
+From trasse's use of 0.3.
+
+### Added
+
+- `Network::sites()`: every site, members by id, to show on a map.
+
+### Changed (breaking)
+
+- `Reach::sites(metres)` takes a distance: points within it of each other, one after another, are one site (at least
+  1 mm). A line end that reaches one point of a site, by touch or within reach, joins every point of it, each with its
+  own distance. A line end reaching two sites, or a site and another object, is a question; a site of more than
+  `CANDIDATES` points is a crowd, never joined.
+- Tracing reads a line with closed points of a passed-through kind on it as its pieces between them:
+  `path_to_source` lists the line once per piece and each point between, and such a point carries the consumers
+  behind it in `consumers_behind` and `count_behind`. The line keeps its id, connections and part; an open point on a
+  line does not cut it.
+
 ## 0.3.0 (2026-12-12)
 
 A hard cut: inference follows the state, so an answer shows at once. Sites, cables drawn through joints, weighted

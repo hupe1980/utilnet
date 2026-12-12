@@ -38,7 +38,7 @@
 //! | Step | Call |
 //! |---|---|
 //! | Build | [`Network::add`] with [`Element::point`], [`Element::line`], [`Element::container`] |
-//! | Infer | [`Network::set_reach`]: a [`Reach`] per kind of object, [sites](Reach::sites), kinds lines pass [through](Reach::through) |
+//! | Infer | [`Network::set_reach`]: a [`Reach`] per kind of object, [sites](Reach::sites) (listed by [`Network::sites`]), kinds lines pass [through](Reach::through) |
 //! | Record | [`Network::link`], [`Network::link_by`] (connections the data state), [`Network::place`] (cable in duct in trench) |
 //! | Ask | [`Network::check`]: every [`Question`], most consumers in doubt first |
 //! | Answer | [`Network::accept`], [`Network::separate`], [`Network::set_open`]; saved with [`Network::accepted`] and [`Network::separations`] |
@@ -420,13 +420,15 @@ impl Network {
     /// evidence, in this order:
     ///
     /// 1. **Recorded:** a connection from [`link`](Network::link) at this end; the end is left alone.
-    /// 2. **Touch:** exactly one point within [`TOUCH`] (every one, with [`Reach::sites`]); if there is none, every
-    ///    end of another line within it (up to [`CANDIDATES`]).
-    /// 3. **Near an object:** exactly one object of a kind with a reach within that reach.
+    /// 2. **Touch:** exactly one point within [`TOUCH`], or points of one [site](Reach::sites) (then all of it); if
+    ///    there is none, every end of another line within it (up to [`CANDIDATES`]).
+    /// 3. **Near an object:** exactly one object of a kind with a reach within that reach, or objects of one site
+    ///    (then all of it).
     /// 4. **Near another line:** exactly one other line within [`Reach::lines`], if set.
     /// 5. Otherwise a question: several candidates, or none. Read them with [`check`](Network::check).
     ///
-    /// Points of a kind lines pass through ([`Reach::through`]) join every line they lie on. Pairs answered as not
+    /// Points of a kind lines pass through ([`Reach::through`]) join every line they lie on, and tracing reads such a
+    /// line as its pieces between them. Pairs answered as not
     /// joined with [`separate`](Network::separate) are no candidates anywhere. A line that merely crosses another
     /// is not joined to it.
     ///
@@ -526,6 +528,24 @@ impl Network {
             .collect();
         out.sort_by(|x, y| (&x.a, &x.b).cmp(&(&y.a, &y.b)));
         out
+    }
+
+    /// The sites: points within the [site distance](Reach::sites) of each other, two to [`CANDIDATES`] each, members
+    /// by id, ordered by their first member. Empty unless sites are set.
+    ///
+    /// ```
+    /// use utilnet::{Coord, Element, Network, Reach, Role};
+    ///
+    /// let mut net = Network::new();
+    /// net.add(Element::point("PoP", Role::Source, "pop", Coord::new(0.0, 0.0)))?;
+    /// net.add(Element::point("OLT", Role::Device, "olt", Coord::new(0.002, 0.0)))?;
+    /// net.set_reach(Reach::new().sites(0.01));
+    /// assert_eq!(net.sites(), [["OLT", "PoP"]]);
+    /// # Ok::<(), utilnet::Error>(())
+    /// ```
+    pub fn sites(&self) -> Vec<Vec<&str>> {
+        let sites = &self.inference().sites;
+        sites.iter().map(|s| s.iter().map(|&i| self.elements[i].id.as_str()).collect()).collect()
     }
 
     /// The elements joined to this one, by id, with how each connection is known.

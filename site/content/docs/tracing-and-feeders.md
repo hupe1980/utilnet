@@ -1,6 +1,6 @@
 +++
 title = "Tracing and feeders"
-description = "Network tracing in Rust: which sources feed an element, the shortest way to one, the end users that lose supply without it, and feeders for power flow."
+description = "Network tracing in Rust: which sources feed an element, the shortest way to one through every joint passed, the end users that lose supply without it, and feeders for power flow."
 weight = 40
 
 [extra]
@@ -33,10 +33,14 @@ fn main() -> Result<(), utilnet::Error> {
 }
 ```
 
+A line drawn through joints of a kind lines [pass through](@/docs/connections.md#lines-drawn-through-a-point) is traced
+as its pieces between them: the path lists the line once per piece and each joint between, such as
+`["H", "C", "M", "C", "PoP"]`, and each joint carries what lies behind it. The line keeps its id; nothing else changes.
+
 ## Consumers behind
 
 `consumers_behind(id)` lists the consumers that lose every source without the element: in a ring, none. In graph
-terms, the consumers the element dominates. `count_behind(id)` gives their number without listing them, each counted
+terms, the consumers the element dominates. For a line drawn through joints, that is without the whole line. `count_behind(id)` gives their number without listing them, each counted
 by its weight: the end users who lose supply.
 
 Both read an index built once per state of the network: a dominator tree over all sources

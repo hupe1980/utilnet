@@ -113,24 +113,24 @@ fn cases() -> Vec<Case> {
             accept: vec!["several-sources:S1", "loose-end:C4:start", "no-source:K2"],
             by: vec![],
         },
-        // A site, a joint cables pass through, weighted consumers, and who recorded what.
+        // A site 2 mm wide reached from 1.5 m, a joint a cable passes through, weighted consumers, who recorded what.
         Case {
             elements: vec![
                 Element::point("Core", Role::Source, "core", c(0.0, 0.0)),
                 Element::point("PoP", Role::Device, "pop", c(100.0, 0.0)),
-                Element::point("OLT", Role::Device, "olt", c(100.0, 0.0)),
+                Element::point("OLT", Role::Device, "olt", c(100.0, 0.002)),
                 Element::point("J", Role::Device, "joint", c(100.0, 60.0)),
                 Element::point("HÜP1", Role::Consumer, "hüp", c(130.0, 60.0)).with_weight(6),
                 Element::point("HÜP2", Role::Consumer, "hüp", c(100.0, 120.0)).with_weight(2),
                 Element::point("HÜP3", Role::Consumer, "hüp", c(160.0, 0.0)),
-                Element::line("F", "fibre", vec![c(0.0, 0.0), c(100.0, 0.0)]),
+                Element::line("F", "fibre", vec![c(0.0, 0.0), c(98.5, 0.0)]),
                 Element::line("D", "fibre", vec![c(100.0, 0.0), c(100.0, 60.0), c(100.0, 120.0)]),
                 Element::line("B", "fibre", vec![c(100.0, 60.0), c(130.0, 60.0)]),
                 Element::line("E", "fibre", vec![c(100.5, 0.0), c(160.0, 0.0)]),
             ],
             links: vec![("E", "OLT")],
             places: vec![],
-            reach: Reach::new().sites().through("joint"),
+            reach: Reach::new().object("pop", 2.0).sites(0.01).through("joint"),
             apart: vec![("B", "HÜP1")],
             accept: vec![],
             by: vec![("HÜP1", "B", "answer:ana"), ("HÜP3", "E", "export")],
@@ -267,6 +267,10 @@ fn the_fibre_case_counts_end_users() {
     let net = build(case, &(0..case.elements.len()).collect::<Vec<_>>());
     assert!(net.check().is_empty(), "{:?}", net.check());
     assert_eq!(net.count_behind("F").unwrap(), 9);
-    assert_eq!(net.count_behind("J").unwrap(), 6);
+    // D passes through J, so J carries both homes behind it, and their paths name it.
+    assert_eq!(net.count_behind("J").unwrap(), 8);
+    assert_eq!(net.consumers_behind("J").unwrap(), ["HÜP1", "HÜP2"]);
+    assert_eq!(net.path_to_source("HÜP2").unwrap().unwrap(), ["HÜP2", "D", "J", "D", "OLT", "F", "Core"]);
+    assert_eq!(net.sites(), [["OLT", "PoP"]]);
     assert_eq!(net.count_behind("E").unwrap(), 1);
 }

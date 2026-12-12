@@ -1,6 +1,8 @@
 //! Invented networks: a low-voltage feeder between two stations and a small fibre network.
 
-use utilnet::{Basis, Coord, Element, Error, Evidence, Network, Question, QuestionKind, Reach, Role};
+use utilnet::{
+    Basis, CANDIDATES, Coord, Element, Error, Evidence, Network, Question, QuestionKind, Reach, Role,
+};
 
 fn c(x: f64, y: f64) -> Coord {
     Coord::new(x, y)
@@ -349,7 +351,7 @@ fn site(sites: bool, at_site: usize) -> Network {
     net.add(Element::line("D", "fibre", vec![c(50.0, 0.0), c(50.0, 30.0)])).unwrap();
     net.add(Element::point("H", Role::Consumer, "house", c(50.0, 30.0))).unwrap();
     let reach = Reach::new();
-    net.set_reach(if sites { reach.sites() } else { reach });
+    net.set_reach(if sites { reach.sites(0.01) } else { reach });
     net
 }
 
@@ -462,4 +464,243 @@ fn consumers_count_by_weight() {
     assert_eq!(net.count_behind("D").unwrap(), 7);
     assert_eq!(net.count_behind("C").unwrap(), 6);
     assert_eq!(net.consumers_behind("C").unwrap(), ["A"]);
+}
+
+// Tracing through points on lines.
+
+/// Cable C from PoP to H drawn through closure M, a branch B from M to H2.
+fn closure(open: bool) -> Network {
+    let mut net = Network::new();
+    net.add(Element::point("PoP", Role::Source, "pop", c(0.0, 0.0))).unwrap();
+    net.add(Element::line("C", "fibre", vec![c(0.0, 0.0), c(40.0, 0.0), c(100.0, 0.0)])).unwrap();
+    net.add(Element::point("M", Role::Device, "closure", c(40.0, 0.0)).with_open(open)).unwrap();
+    net.add(Element::point("H", Role::Consumer, "hüp", c(100.0, 0.0))).unwrap();
+    net.add(Element::line("B", "fibre", vec![c(40.0, 0.0), c(40.0, 20.0)])).unwrap();
+    net.add(Element::point("H2", Role::Consumer, "hüp", c(40.0, 20.0)).with_weight(3)).unwrap();
+    net.set_reach(Reach::new().through("closure"));
+    net
+}
+
+#[test]
+fn a_path_names_the_points_a_line_passes() {
+    let net = closure(false);
+    assert_eq!(net.path_to_source("H").unwrap().unwrap(), ["H", "C", "M", "C", "PoP"]);
+    assert_eq!(net.path_to_source("H2").unwrap().unwrap(), ["H2", "B", "M", "C", "PoP"]);
+    assert_eq!(net.path_to_source("C").unwrap().unwrap(), ["C", "PoP"]);
+}
+
+#[test]
+fn a_point_on_a_line_carries_what_lies_behind_it() {
+    let net = closure(false);
+    assert_eq!(net.consumers_behind("M").unwrap(), ["H", "H2"]);
+    assert_eq!(net.count_behind("M").unwrap(), 4);
+    // Without the whole line, both are lost, each counted once.
+    assert_eq!(net.consumers_behind("C").unwrap(), ["H", "H2"]);
+    assert_eq!(net.count_behind("C").unwrap(), 4);
+    assert_eq!(net.count_behind("B").unwrap(), 3);
+}
+
+#[test]
+fn an_open_point_on_a_line_does_not_cut_it() {
+    let net = closure(true);
+    assert_eq!(net.path_to_source("H").unwrap().unwrap(), ["H", "C", "PoP"]);
+    assert!(net.consumers_behind("M").unwrap().is_empty());
+    assert!(net.sources_of("H2").unwrap().is_empty(), "an open closure still stops the branch");
+}
+
+#[test]
+fn in_a_ring_a_point_carries_only_what_it_alone_feeds() {
+    // C runs from PoP through M and M2 to PoP2; H2 hangs on M, H3 on M2.
+    let mut net = Network::new();
+    net.add(Element::point("PoP", Role::Source, "pop", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("PoP2", Role::Source, "pop", c(100.0, 0.0))).unwrap();
+    net.add(Element::line("C", "fibre", vec![c(0.0, 0.0), c(100.0, 0.0)])).unwrap();
+    for (m, h, b, x) in [("M", "H2", "B", 40.0), ("M2", "H3", "B2", 70.0)] {
+        net.add(Element::point(m, Role::Device, "closure", c(x, 0.0))).unwrap();
+        net.add(Element::line(b, "fibre", vec![c(x, 0.0), c(x, 20.0)])).unwrap();
+        net.add(Element::point(h, Role::Consumer, "hüp", c(x, 20.0))).unwrap();
+    }
+    net.set_reach(Reach::new().through("closure"));
+    assert_eq!(net.consumers_behind("M").unwrap(), ["H2"]);
+    assert_eq!(net.consumers_behind("M2").unwrap(), ["H3"]);
+    assert_eq!(net.consumers_behind("C").unwrap(), ["H2", "H3"]);
+    assert_eq!(net.path_to_source("H3").unwrap().unwrap(), ["H3", "B2", "M2", "C", "PoP2"]);
+}
+
+/// A cable through two closures with a branch at each, a recorded tee between them and a tee beside it: once with
+/// the closures passed through, once with the cable cut by hand into C#0, C#1, C#2.
+fn closures(by_hand: bool) -> Network {
+    let mut net = Network::new();
+    net.add(Element::point("PoP", Role::Source, "pop", c(0.0, 0.0))).unwrap();
+    let cable = [c(0.0, 0.0), c(30.0, 0.0), c(60.0, 0.0), c(90.0, 0.0)];
+    if by_hand {
+        for (k, w) in [(0, [cable[0], cable[1]]), (1, [cable[1], cable[2]]), (2, [cable[2], cable[3]])] {
+            net.add(Element::line(format!("C#{k}"), "fibre", w.to_vec())).unwrap();
+        }
+    } else {
+        net.add(Element::line("C", "fibre", cable.to_vec())).unwrap();
+    }
+    for (m, x) in [("M1", 30.0), ("M2", 60.0)] {
+        net.add(Element::point(m, Role::Device, "closure", c(x, 0.0))).unwrap();
+        net.add(Element::line(format!("B-{m}"), "fibre", vec![c(x, 0.0), c(x, 20.0)])).unwrap();
+        net.add(Element::point(format!("H-{m}"), Role::Consumer, "hüp", c(x, 20.0))).unwrap();
+    }
+    net.add(Element::point("H", Role::Consumer, "hüp", c(90.0, 0.0))).unwrap();
+    // A recorded tee at 45 m and one inferred beside the cable at 75 m.
+    net.add(Element::line("R", "fibre", vec![c(45.0, -3.0), c(45.0, -20.0)])).unwrap();
+    net.add(Element::point("H-R", Role::Consumer, "hüp", c(45.0, -20.0))).unwrap();
+    net.add(Element::line("T", "fibre", vec![c(75.0, -0.5), c(75.0, -20.0)])).unwrap();
+    net.add(Element::point("H-T", Role::Consumer, "hüp", c(75.0, -20.0)).with_weight(5)).unwrap();
+    net.link("R", if by_hand { "C#1" } else { "C" }).unwrap();
+    net.set_reach(Reach::new().through("closure").lines(1.0));
+    net
+}
+
+#[test]
+fn tracing_through_points_equals_lines_cut_by_hand() {
+    for ring in [false, true] {
+        let (mut net, mut cut) = (closures(false), closures(true));
+        if ring {
+            // A second source feeds the far end through the last house: a ring.
+            for n in [&mut net, &mut cut] {
+                n.add(Element::point("PoP2", Role::Source, "pop", c(120.0, 0.0))).unwrap();
+                n.link("PoP2", "H").unwrap();
+            }
+        }
+        same_traces(&net, &cut);
+    }
+    let net = closures(false);
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    assert_eq!(net.path_to_source("H-T").unwrap().unwrap(), ["H-T", "T", "C", "M2", "C", "M1", "C", "PoP"]);
+    assert_eq!(net.consumers_behind("M2").unwrap(), ["H", "H-M2", "H-T"]);
+}
+
+/// Paths, consumers behind and counts behind of `net` equal those of `cut`, its cable C cut by hand into C#0..C#2.
+/// Without the whole cable: the consumers that lose every source once all three pieces are opened.
+fn same_traces(net: &Network, cut: &Network) {
+    let whole = |id: &str| if id.starts_with("C#") { "C" } else { id }.to_string();
+    let mapped = |list: Vec<&str>| {
+        let mut out: Vec<String> = Vec::new();
+        for id in list.into_iter().map(whole) {
+            if out.last() != Some(&id) {
+                out.push(id);
+            }
+        }
+        out
+    };
+    for e in net.elements().filter(|e| e.id != "C") {
+        let id = e.id.as_str();
+        assert_eq!(
+            mapped(net.path_to_source(id).unwrap().unwrap()),
+            mapped(cut.path_to_source(id).unwrap().unwrap()),
+            "path from {id}"
+        );
+        assert_eq!(net.consumers_behind(id).unwrap(), cut.consumers_behind(id).unwrap(), "behind {id}");
+        assert_eq!(net.count_behind(id).unwrap(), cut.count_behind(id).unwrap(), "count behind {id}");
+    }
+    let fed = |n: &Network| -> Vec<String> {
+        n.elements()
+            .filter(|e| e.role == Role::Consumer && !n.sources_of(&e.id).unwrap().is_empty())
+            .map(|e| e.id.clone())
+            .collect()
+    };
+    let mut without = cut.clone();
+    for piece in ["C#0", "C#1", "C#2"] {
+        without.set_open(piece, true).unwrap();
+    }
+    let still = fed(&without);
+    let mut lost: Vec<String> = fed(cut).into_iter().filter(|id| !still.contains(id)).collect();
+    lost.sort();
+    assert_eq!(net.consumers_behind("C").unwrap(), lost);
+    let weight: u64 = lost.iter().map(|id| u64::from(net.element(id).unwrap().weight)).sum();
+    assert_eq!(net.count_behind("C").unwrap(), weight);
+}
+
+#[test]
+fn points_on_lines_change_no_sources_and_no_questions() {
+    // The same networks, the closures joined by a recorded link instead: no pieces, the same reach of every source.
+    for open in [false, true] {
+        let net = closure(open);
+        let mut plain = closure(open);
+        plain.set_reach(Reach::new());
+        plain.link("M", "C").unwrap();
+        let ids = |n: &Network| n.check().into_iter().map(|q| q.id).collect::<Vec<_>>();
+        assert_eq!(ids(&net), ids(&plain));
+        for e in net.elements() {
+            assert_eq!(net.sources_of(&e.id).unwrap(), plain.sources_of(&e.id).unwrap(), "{}", e.id);
+        }
+    }
+}
+
+// Sites within a distance.
+
+/// PoP and OLT 2 mm apart, a cable F ending 1.5 m before them, a house at its other end.
+fn pop_site(reach: Reach) -> Network {
+    let mut net = Network::new();
+    net.add(Element::point("PoP", Role::Source, "pop", c(0.0, 0.0))).unwrap();
+    net.add(Element::point("OLT", Role::Device, "olt", c(0.0, 0.002))).unwrap();
+    net.add(Element::line("F", "fibre", vec![c(1.5, 0.0), c(50.0, 0.0)])).unwrap();
+    net.add(Element::point("H", Role::Consumer, "hüp", c(50.0, 0.0))).unwrap();
+    net.set_reach(reach);
+    net
+}
+
+#[test]
+fn a_line_end_within_reach_of_a_site_joins_every_point_of_it() {
+    let net = pop_site(Reach::new().object("pop", 3.0).sites(0.01));
+    assert!(net.check().is_empty(), "{:?}", net.check());
+    let at_f = net.neighbours("F").unwrap();
+    assert_eq!(at_f.len(), 3);
+    assert!(matches!(at_f[0], ("H", Basis::Inferred(Evidence::Touch))));
+    assert!(
+        matches!(at_f[1], ("OLT", Basis::Inferred(Evidence::NearObject { metres })) if (metres - 1.5).abs() < 0.01)
+    );
+    assert!(matches!(at_f[2], ("PoP", Basis::Inferred(Evidence::NearObject { metres })) if *metres == 1.5));
+    assert_eq!(net.sites(), [["OLT", "PoP"]]);
+}
+
+#[test]
+fn a_line_end_touching_one_point_of_a_site_joins_every_point_of_it() {
+    let mut net = pop_site(Reach::new().sites(0.01));
+    net.add(Element::line("G", "fibre", vec![c(0.0, 0.002), c(0.0, 30.0)])).unwrap();
+    let at_g = net.neighbours("G").unwrap();
+    assert!(at_g.contains(&("OLT", &Basis::Inferred(Evidence::Touch))));
+    assert!(at_g.contains(&("PoP", &Basis::Inferred(Evidence::NearObject { metres: 0.002 }))));
+}
+
+#[test]
+fn a_line_end_reaching_a_site_and_another_object_is_a_question() {
+    let mut net = pop_site(Reach::new().object("pop", 3.0).sites(0.01));
+    net.add(Element::point("K", Role::Device, "pop", c(2.5, 1.0))).unwrap();
+    let q = net.check().into_iter().find(|q| q.id == "several-candidates:F:start").unwrap();
+    assert_eq!(q.elements, ["F", "K", "PoP"]);
+}
+
+#[test]
+fn without_sites_a_line_end_joins_the_one_object_in_reach() {
+    let net = pop_site(Reach::new().object("pop", 3.0));
+    let at_f: Vec<_> = net.neighbours("F").unwrap().into_iter().map(|n| n.0).collect();
+    assert_eq!(at_f, ["H", "PoP"]);
+    assert!(net.sites().is_empty());
+}
+
+#[test]
+fn a_row_of_more_points_than_candidates_is_no_site() {
+    let mut net = Network::new();
+    for k in 0..=CANDIDATES {
+        net.add(Element::point(format!("P{k}"), Role::Device, "pop", c(k as f64 * 0.005, 0.0))).unwrap();
+    }
+    net.add(Element::line("F", "fibre", vec![c(0.0, 0.0), c(0.0, 50.0)])).unwrap();
+    net.set_reach(Reach::new().sites(0.01));
+    assert!(net.sites().is_empty());
+    assert!(net.check().iter().any(|q| q.id == "several-candidates:F:start"));
+    assert!(net.connections().is_empty());
+}
+
+#[test]
+fn a_separated_member_of_a_site_is_not_joined() {
+    let mut net = pop_site(Reach::new().object("pop", 3.0).sites(0.01));
+    net.separate("F", "OLT").unwrap();
+    let at_f: Vec<_> = net.neighbours("F").unwrap().into_iter().map(|n| n.0).collect();
+    assert_eq!(at_f, ["H", "PoP"]);
 }

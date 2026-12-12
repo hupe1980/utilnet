@@ -108,7 +108,7 @@ text = "Two elements answered as not joined: the connection between them goes an
 [[extra.terms]]
 term = "Site"
 also = "assembly, coincident points"
-text = "Several points drawn at one place, such as PoP and OLT. With `Reach::sites`, a line end touching them joins each."
+text = "Points drawn within a few millimetres of each other, such as PoP and OLT. With `Reach::sites(metres)`, points within that distance, one after another, are one site, and a line end reaching one joins each, up to eight. `sites()` lists them."
 
 [[extra.terms]]
 term = "Source"
@@ -123,7 +123,7 @@ text = "The feeder the source data say an element belongs to, given with `with_f
 [[extra.terms]]
 term = "Through"
 also = "midspan connectivity, pass-through"
-text = "A kind of point lines are drawn through instead of ending at, such as a joint closure. With `Reach::through`, such a point on a line joins it, and the line stays one element."
+text = "A kind of point lines are drawn through instead of ending at, such as a joint closure. With `Reach::through`, such a point on a line joins it; the line stays one element, and tracing reads it as its pieces between such points."
 
 [[extra.terms]]
 term = "Touch"

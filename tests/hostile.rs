@@ -196,12 +196,75 @@ fn a_site_of_thousands_of_points_is_a_short_question() {
     }
     net.add(Element::line("F", "fibre", vec![c(0.0, 0.0), c(100.0, 0.0)])).unwrap();
     let start = Instant::now();
-    net.set_reach(Reach::new().sites());
+    net.set_reach(Reach::new().sites(0.01));
     let questions = net.check();
     assert!(start.elapsed() < limit(1000), "{:?}", start.elapsed());
     let q = questions.iter().find(|q| q.id == "several-candidates:F:start").unwrap();
     assert_eq!(q.elements.len(), 1 + CANDIDATES);
     assert!(net.connections().is_empty());
+}
+
+#[test]
+fn a_lattice_of_points_at_the_site_distance_is_cheap() {
+    // 100,000 points 9 mm apart: one crowd, no site, found in time proportional to the points.
+    let mut net = Network::new();
+    for k in 0..100_000 {
+        let at = c((k % 316) as f64 * 0.009, (k / 316) as f64 * 0.009);
+        net.add(Element::point(format!("P{k}"), Role::Device, "pop", at)).unwrap();
+    }
+    net.add(Element::line("F", "fibre", vec![c(0.0, 0.0), c(-50.0, 0.0)])).unwrap();
+    let start = Instant::now();
+    net.set_reach(Reach::new().sites(0.01));
+    let questions = net.check();
+    assert!(start.elapsed() < limit(1000), "{:?}", start.elapsed());
+    assert!(net.sites().is_empty());
+    assert!(questions.iter().any(|q| q.id == "several-candidates:F:start"));
+}
+
+#[test]
+fn absurd_site_distances_are_bounded() {
+    for metres in [f64::NAN, -1.0, f64::INFINITY, 1e300] {
+        let mut net = Network::new();
+        for k in 0..10_000 {
+            let at = c((k * 7919 % 10_007) as f64, (k * 104_729 % 10_009) as f64);
+            net.add(Element::point(format!("P{k}"), Role::Device, "pop", at)).unwrap();
+        }
+        net.add(Element::point("A", Role::Device, "pop", c(-100.0, 0.0))).unwrap();
+        net.add(Element::point("B", Role::Device, "pop", c(-100.0, 0.0005))).unwrap();
+        let start = Instant::now();
+        net.set_reach(Reach::new().sites(metres));
+        let sites = net.sites();
+        assert!(start.elapsed() < limit(1000), "{metres}: {:?}", start.elapsed());
+        // NaN and negative are 1 mm: only A and B; the huge ones make everything one crowd.
+        let expected: Vec<Vec<&str>> =
+            if metres.is_nan() || metres < 1.0 { vec![vec!["A", "B"]] } else { vec![] };
+        assert_eq!(sites, expected, "{metres}");
+    }
+}
+
+#[test]
+fn tracing_a_long_line_through_many_points_with_many_tees_is_cheap() {
+    // 100,000 vertices, a closure on every tenth, a tee beside every tenth between them, a house on each.
+    let mut net = Network::new();
+    net.add(Element::point("S", Role::Source, "station", c(0.0, 0.0))).unwrap();
+    let vertices: Vec<Coord> = (0..100_000).map(|k| c(k as f64, 0.0)).collect();
+    net.add(Element::line("L", "cable", vertices)).unwrap();
+    for k in (5..100_000).step_by(10) {
+        net.add(Element::point(format!("J{k}"), Role::Device, "joint", c(k as f64, 0.0))).unwrap();
+        let x = (k + 3) as f64;
+        net.add(Element::line(format!("T{k}"), "cable", vec![c(x, 0.5), c(x, 10.0)])).unwrap();
+        net.add(Element::point(format!("H{k}"), Role::Consumer, "house", c(x, 10.0))).unwrap();
+    }
+    let start = Instant::now();
+    net.set_reach(Reach::new().through("joint").lines(1.0));
+    let questions = net.check();
+    let total: u64 = net.elements().map(|e| net.count_behind(&e.id).unwrap()).sum();
+    let path = net.path_to_source("H99995").unwrap().unwrap();
+    assert!(start.elapsed() < limit(1500), "{:?}", start.elapsed());
+    assert_eq!(questions.len(), 1, "the far end of L: {questions:?}");
+    assert_eq!(path.len(), 4 + 2 * 10_000, "{:?}", &path[..6]);
+    assert_eq!(net.count_behind("J5").unwrap(), 10_000);
+    assert!(total > 0);
 }
 
 #[test]

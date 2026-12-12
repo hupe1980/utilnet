@@ -7,14 +7,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{Question, QuestionKind};
-use crate::geom::{Grid, to_line, to_segment};
+use crate::geom::{Grid, along_segment, to_line, to_segment};
+use crate::index::{NONE, find};
 use crate::{Coord, Link, Network, Role, Shape};
 
 /// How close two ends must be to touch: one millimetre, the precision of a drawing.
 pub const TOUCH: f64 = 0.001;
 
-/// The most candidates a question lists, nearest first. A line end touching more than this many other line ends, or
-/// points at a site, is a question too: no joint is built with ten cables meeting and no device drawn.
+/// The most candidates a question lists, nearest first. A line end touching more than this many other line ends is a
+/// question too, and so is a site of more points: no joint is built with ten cables meeting and no device drawn.
 pub const CANDIDATES: usize = 8;
 
 /// No reach is longer than the coordinate range's diagonal; larger values are taken as this.
@@ -58,12 +59,13 @@ impl Basis {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum Evidence {
-    /// The end of a line lies within [`TOUCH`] of exactly one point, of every point at a [site](Reach::sites), or of
+    /// The end of a line lies within [`TOUCH`] of exactly one point, of a point of a [site](Reach::sites), or of
     /// other lines' ends.
     Touch,
     /// A point of a kind lines [pass through](Reach::through) lies within [`TOUCH`] of the line, away from its ends.
     OnLine,
-    /// The end of a line stops within reach of exactly one object.
+    /// The end of a line stops within reach of exactly one object, or of a [site](Reach::sites): then each of its
+    /// points beyond [`TOUCH`] carries its own distance.
     NearObject {
         /// How far away, in metres.
         metres: f64,
@@ -89,14 +91,14 @@ pub enum Evidence {
 /// let reach = Reach::new()
 ///     .object("station", 2.0) // a cable stops at the station's wall
 ///     .through("joint")       // cables are drawn through joints
-///     .sites();               // PoP and OLT drawn at one place
+///     .sites(0.01);           // PoP and OLT drawn within a centimetre
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
 pub struct Reach {
     objects: BTreeMap<String, f64>,
     lines: Option<f64>,
-    sites: bool,
+    sites: Option<f64>,
     through: BTreeSet<String>,
 }
 
@@ -124,24 +126,38 @@ impl Reach {
         self
     }
 
-    /// Several points drawn at one place are one site: a line end touching them joins each, up to [`CANDIDATES`].
+    /// Points within `metres` of each other, one after another, are one site: a line end that reaches one of them,
+    /// by touch or within reach, joins each, up to [`CANDIDATES`]. At least [`TOUCH`].
     ///
     /// For exports that draw each piece of equipment at a site as its own point (PoP and OLT, transformer and
-    /// switchgear). Which of them the cable enters stays open; tracing says what holds for all of them. Off unless
-    /// set, so that points stacked by mistake stay a question.
-    pub fn sites(mut self) -> Reach {
-        self.sites = true;
+    /// switchgear); a centimetre is typical. Which of them the cable enters stays open; tracing says what holds for
+    /// all of them. A line end reaching two sites, or a site and another object, is a question, and so is a site of
+    /// more than [`CANDIDATES`] points. [`Network::sites`] lists the sites. Off unless set, so that points stacked by
+    /// mistake stay a question.
+    pub fn sites(mut self, metres: f64) -> Reach {
+        self.sites = Some(self::metres(metres).max(TOUCH));
         self
     }
 
     /// Lines are drawn through points of this kind instead of ending there: such a point lying on a line, away from
     /// its ends, joins the line ([`Evidence::OnLine`]).
     ///
-    /// For joints and cabinets a cable passes. The line stays one element; a line drawn through an open switch is
-    /// therefore not cut by it, so draw such lines ending at the switch.
+    /// For joints and cabinets a cable passes. The line stays one element with its id; tracing reads it as its pieces
+    /// between the closed points on it, so a path names the joints it passes and a joint carries what lies behind
+    /// it. An open point on a line does not cut it: draw such lines ending at the switch.
     pub fn through(mut self, kind: impl Into<String>) -> Reach {
         self.through.insert(kind.into());
         self
+    }
+
+    /// Whether lines pass through no kind.
+    pub(crate) fn through_nothing(&self) -> bool {
+        self.through.is_empty()
+    }
+
+    /// Whether lines pass through points of this kind.
+    pub(crate) fn passes(&self, kind: &str) -> bool {
+        self.through.contains(kind)
     }
 
     fn of(&self, kind: &str) -> Option<f64> {
@@ -163,6 +179,11 @@ pub(crate) struct Inference {
     pub(crate) links: Vec<Link>,
     /// The line ends that could not be settled.
     pub(crate) questions: Vec<Question>,
+    /// The sites: two to `CANDIDATES` points each, by id, ordered by their first member.
+    pub(crate) sites: Vec<Vec<usize>>,
+    /// Where an inferred partner meets a line, in metres from the line's start, keyed (line, partner); only when
+    /// kinds are passed through.
+    pub(crate) along: HashMap<(usize, usize), f64>,
 }
 
 /// Each element's position when sorted by id.
@@ -181,14 +202,20 @@ fn ranks(net: &Network) -> Vec<u32> {
 /// Each end of each line is joined by the strongest evidence, in this order:
 ///
 /// 1. Recorded: a recorded partner at this end; the end is left alone.
-/// 2. Touch: exactly one point within [`TOUCH`] (every one at a site, up to [`CANDIDATES`]); if there is none, every
-///    end of another line within it (up to [`CANDIDATES`]).
-/// 3. Near an object: exactly one object of a kind with a reach within that reach.
+/// 2. Touch: exactly one point within [`TOUCH`], or points of one site (then every member of it); if there is none,
+///    every end of another line within it (up to [`CANDIDATES`]).
+/// 3. Near an object: exactly one object of a kind with a reach within that reach, or objects of one site (then every
+///    member of it).
 /// 4. Near another line: exactly one other line within `Reach::lines`, if set.
 /// 5. Otherwise a question: several candidates, or none.
 ///
 /// Then every point of a kind lines pass through joins each line it lies on. Separated and recorded pairs are no
 /// candidates. The work grows with the points, segments and cells, not with the length of one line.
+///
+/// Sites are points within the site distance of each other, one after another, filed on a grid of half that distance
+/// so that points sharing a cell are always neighbours. A point whose group already holds more than [`CANDIDATES`]
+/// measures nothing more, which keeps stacked points linear; a group of at most [`CANDIDATES`] is exact, because each
+/// of its members measured all its neighbours.
 pub(crate) fn infer(net: &Network) -> Inference {
     let reach = &net.reach;
     let rank = ranks(net);
@@ -235,21 +262,124 @@ pub(crate) fn infer(net: &Network) -> Inference {
         Shape::Point(c) => *c,
         Shape::Line(line) => line[0],
     };
-    // The lines within `r` of `at`, each with the distance to its nearest segment, measured only where filed.
-    let lines_near = |at: Coord, r: f64| -> Vec<(usize, f64)> {
-        let mut out: Vec<(usize, f64)> = Vec::new();
+    // The lines within `r` of `at`, each with the distance to its nearest segment and that segment, measured only
+    // where filed.
+    let lines_near = |at: Coord, r: f64| -> Vec<(usize, f64, usize)> {
+        let mut out: Vec<(usize, f64, usize)> = Vec::new();
         // Segment numbers come sorted, and a line's segments are numbered one after another.
         for s in segments.candidates(at, r) {
             let (j, k) = segment[s];
             let Shape::Line(line) = &net.elements[j].shape else { continue };
             let d = to_segment(at, line[k], line[k + 1]);
             match out.last_mut() {
-                Some(last) if last.0 == j => last.1 = last.1.min(d),
-                _ => out.push((j, d)),
+                Some(last) if last.0 == j => {
+                    if d < last.1 {
+                        (last.1, last.2) = (d, k);
+                    }
+                }
+                _ => out.push((j, d, k)),
             }
         }
-        out.retain(|&(_, d)| d <= r);
+        out.retain(|&(_, d, _)| d <= r);
         out
+    };
+
+    // Sites: a site number per point at a site, and which points are in a crowd.
+    let n = net.elements.len();
+    let (mut site, mut crowd) = (vec![NONE; n], vec![false; n]);
+    let mut sites: Vec<Vec<usize>> = Vec::new();
+    if let Some(d) = reach.sites {
+        let mut grid = Grid::new(d / 2.0);
+        let mut points: Vec<usize> = Vec::new();
+        for (i, e) in net.elements.iter().enumerate() {
+            if let Shape::Point(c) = e.shape {
+                grid.insert_point(c, i);
+                points.push(i);
+            }
+        }
+        let (mut root, mut size): (Vec<usize>, Vec<usize>) = ((0..n).collect(), vec![1; n]);
+        for &i in &points {
+            if size[find(&mut root, i)] > CANDIDATES {
+                continue;
+            }
+            let at = point(i);
+            for j in grid.candidates(at, d) {
+                if j != i && point(j).distance(at) <= d {
+                    let (a, b) = (find(&mut root, i), find(&mut root, j));
+                    if a != b {
+                        root[a.max(b)] = a.min(b);
+                        size[a.min(b)] += size[a.max(b)];
+                    }
+                }
+            }
+        }
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &i in &points {
+            let r = find(&mut root, i);
+            match size[r] {
+                1 => {}
+                s if s > CANDIDATES => crowd[i] = true,
+                _ => groups.entry(r).or_default().push(i),
+            }
+        }
+        sites = groups.into_values().collect();
+        for members in &mut sites {
+            members.sort_unstable_by_key(|&m| rank[m]);
+        }
+        sites.sort_unstable_by_key(|members| rank[members[0]]);
+        for (k, members) in sites.iter().enumerate() {
+            for &m in members {
+                site[m] = k;
+            }
+        }
+    }
+    // With sites: the points to join when a line end reaches these, all of one site or one lone point; `None` asks.
+    let gather = |hits: &[(usize, f64)]| -> Option<Vec<usize>> {
+        let mut one = None;
+        for &(j, _) in hits {
+            let this = if crowd[j] {
+                return None;
+            } else if site[j] == NONE {
+                (false, j)
+            } else {
+                (true, site[j])
+            };
+            if one.is_some_and(|o| o != this) {
+                return None;
+            }
+            one = Some(this);
+        }
+        match one? {
+            (true, k) => Some(sites[k].clone()),
+            (false, j) => Some(vec![j]),
+        }
+    };
+
+    // Where partners meet lines, for tracing through points on lines: metres from each line's start.
+    let track = !reach.through.is_empty();
+    let walked: Vec<Vec<f64>> = net
+        .elements
+        .iter()
+        .map(|e| match (&e.shape, track) {
+            (Shape::Line(line), true) => std::iter::once(0.0)
+                .chain(line.windows(2).scan(0.0, |sum, w| {
+                    *sum += w[0].distance(w[1]);
+                    Some(*sum)
+                }))
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let on_segment = |j: usize, k: usize, at: Coord| match (&net.elements[j].shape, walked[j].get(k)) {
+        (Shape::Line(line), Some(&before)) => before + along_segment(at, line[k], line[k + 1]),
+        _ => 0.0,
+    };
+    let at_end = |j: usize, last: bool| if last { walked[j].last().copied().unwrap_or(0.0) } else { 0.0 };
+    let mut along: HashMap<(usize, usize), f64> = HashMap::new();
+    let mut note = |line: usize, other: usize, metres: f64| {
+        if track {
+            along.entry((line, other)).and_modify(|m: &mut f64| *m = m.min(metres)).or_insert(metres);
+        }
     };
 
     let by_distance = |v: &mut Vec<(usize, f64)>| {
@@ -265,6 +395,17 @@ pub(crate) fn infer(net: &Network) -> Inference {
             if covered {
                 continue;
             }
+            let here = at_end(i, which == "end");
+            // Every member of a site, each with its own distance.
+            let mut join = |found: &mut Vec<(usize, usize, Evidence)>, members: Vec<usize>| {
+                for m in members.into_iter().filter(|&m| !net.apart.contains(&key(i, m))) {
+                    let d = point(m).distance(at);
+                    let evidence =
+                        if d <= TOUCH { Evidence::Touch } else { Evidence::NearObject { metres: d } };
+                    note(i, m, here);
+                    found.push((i, m, evidence));
+                }
+            };
             // An end on a point joins that point only, so that two cables at an open switch stay apart.
             let mut touching: Vec<(usize, f64)> = points
                 .candidates(at, TOUCH)
@@ -274,20 +415,16 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 .filter(|&(_, d)| d <= TOUCH)
                 .collect();
             by_distance(&mut touching);
-            match touching.len() {
-                0 => {}
-                1 => {
-                    found.push((i, touching[0].0, Evidence::Touch));
-                    continue;
+            if !touching.is_empty() {
+                match (touching.len(), reach.sites) {
+                    (1, None) => join(&mut found, vec![touching[0].0]),
+                    (_, None) => questions.push(question(net, i, which, at, &touching)),
+                    _ => match gather(&touching) {
+                        Some(members) => join(&mut found, members),
+                        None => questions.push(question(net, i, which, at, &touching)),
+                    },
                 }
-                n if reach.sites && n <= CANDIDATES => {
-                    found.extend(touching.into_iter().map(|(j, _)| (i, j, Evidence::Touch)));
-                    continue;
-                }
-                _ => {
-                    questions.push(question(net, i, which, at, &touching));
-                    continue;
-                }
+                continue;
             }
             let mut touching: Vec<(usize, f64)> = ends
                 .candidates(at, TOUCH)
@@ -305,7 +442,12 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 continue;
             }
             if !touching.is_empty() {
-                found.extend(touching.into_iter().map(|(j, _)| (i, j, Evidence::Touch)));
+                for (j, _) in touching {
+                    let [s, t] = net.elements[j].ends().unwrap_or([at, at]);
+                    note(i, j, here);
+                    note(j, i, at_end(j, t.distance(at) < s.distance(at)));
+                    found.push((i, j, Evidence::Touch));
+                }
                 continue;
             }
             let mut near: Vec<(usize, f64)> = points
@@ -318,32 +460,32 @@ pub(crate) fn infer(net: &Network) -> Inference {
                     (d <= r).then_some((j, d))
                 })
                 .collect();
-            match near.len() {
-                0 => {}
-                1 => {
-                    found.push((i, near[0].0, Evidence::NearObject { metres: near[0].1 }));
-                    continue;
+            by_distance(&mut near);
+            if !near.is_empty() {
+                match (near.len(), reach.sites) {
+                    (1, None) => join(&mut found, vec![near[0].0]),
+                    (_, None) => questions.push(question(net, i, which, at, &near)),
+                    _ => match gather(&near) {
+                        Some(members) => join(&mut found, members),
+                        None => questions.push(question(net, i, which, at, &near)),
+                    },
                 }
-                _ => {
-                    by_distance(&mut near);
-                    questions.push(question(net, i, which, at, &near));
-                    continue;
-                }
+                continue;
             }
             if let Some(r) = reach.lines {
                 let mut near = lines_near(at, r);
-                near.retain(|&(j, _)| j != i && !net.apart.contains(&key(i, j)));
-                match near.len() {
-                    0 => {}
-                    1 => {
-                        found.push((i, near[0].0, Evidence::NearLine { metres: near[0].1 }));
-                        continue;
-                    }
-                    _ => {
-                        by_distance(&mut near);
-                        questions.push(question(net, i, which, at, &near));
-                        continue;
-                    }
+                near.retain(|&(j, _, _)| j != i && !net.apart.contains(&key(i, j)));
+                if let [(j, metres, k)] = near[..] {
+                    note(i, j, here);
+                    note(j, i, on_segment(j, k, at));
+                    found.push((i, j, Evidence::NearLine { metres }));
+                    continue;
+                }
+                if !near.is_empty() {
+                    let mut near: Vec<(usize, f64)> = near.into_iter().map(|(j, d, _)| (j, d)).collect();
+                    by_distance(&mut near);
+                    questions.push(question(net, i, which, at, &near));
+                    continue;
                 }
             }
             questions.push(Question {
@@ -363,11 +505,12 @@ pub(crate) fn infer(net: &Network) -> Inference {
             if !reach.through.contains(&e.kind) {
                 continue;
             }
-            for (j, _) in lines_near(at, TOUCH) {
+            for (j, _, k) in lines_near(at, TOUCH) {
                 let away = net.elements[j]
                     .ends()
                     .is_some_and(|[s, t]| s.distance(at) > TOUCH && t.distance(at) > TOUCH);
                 if away && !net.apart.contains(&key(i, j)) {
+                    note(j, i, on_segment(j, k, at));
                     found.push((i, j, Evidence::OnLine));
                 }
             }
@@ -394,7 +537,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
             }
         }
     }
-    Inference { rank, links, questions }
+    Inference { rank, links, questions, sites, along }
 }
 
 /// A question about a line end with several candidates, already sorted nearest first.

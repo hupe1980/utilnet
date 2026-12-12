@@ -14,7 +14,9 @@ time and memory out of proportion to the input is a bug.
 |---|---|
 | A wrong join that looks right | no guesses: several candidates or none is a question; a crossing is not a joint |
 | An answer that does not show yet | inference follows every change; nothing has to be run again |
-| Stacked duplicates joined silently as a site | sites are off unless set; more than eight points at one end stay a question |
+| Stacked duplicates joined silently as a site | sites are off unless set; more than eight points are a crowd and stay a question; two sites in reach ask |
+| Points chained into a site far wider than its distance | the same eight-point limit; `sites()` lists every site for review |
+| A path or count through a joint that disagrees with the sources | the pieces of a line exist only for tracing; an open point does not cut it; tested against lines cut by hand |
 | An inference replacing what the data state | recorded connections are never replaced |
 | Answers that change with the order of the data | every answer is ordered by id; the strongest evidence of a pair wins; shuffled inputs are tested |
 | Question ids that drift between imports | ids are built from your ids alone; part ids from the smallest id |

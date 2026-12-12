@@ -37,9 +37,10 @@ Each end of each line takes the strongest evidence it finds, in this order:
 
 1. **Recorded.** A connection from `link` at this end: the end is left alone. A line recorded as teed into the middle of
    another covers neither of that line's ends.
-2. **Touch.** Exactly one point within 1 mm (`TOUCH`), or every point of a [site](#sites). If no point, the ends of
-   other lines within 1 mm, as a joint.
-3. **Near an object.** Exactly one object of a kind with a reach, within that reach.
+2. **Touch.** Exactly one point within 1 mm (`TOUCH`), or points of one [site](#sites): then every point of it. If no
+   point, the ends of other lines within 1 mm, as a joint.
+3. **Near an object.** Exactly one object of a kind with a reach, within that reach, or objects of one site: then
+   every point of it.
 4. **Near a line.** Exactly one other line within `Reach::lines`, if you set it.
 5. **Otherwise a question:** several candidates, or none.
 
@@ -62,7 +63,7 @@ let reach = Reach::new()
     .object("cabinet", 0.5)
     .lines(0.2)               // off unless set
     .through("joint")         // off unless set
-    .sites();                 // off unless set
+    .sites(0.01);             // points within 1 cm are one site; off unless set
 ```
 
 Set it with `net.set_reach(reach)`, before or after adding elements; every later answer follows it. A new network
@@ -78,6 +79,7 @@ larger the reach, the more candidates each end has to measure.
 |---|---|
 | An end within reach of two cabinets | `several-candidates:C1:end`, listing both, nearest first |
 | An end on two stacked points (an export's duplicate) | `several-candidates`, nothing joined; with sites, both joined |
+| An end within reach of a site and of a cabinet beside it | `several-candidates`, with or without sites |
 | More than eight line ends meeting at one spot, no device | `several-candidates`: no joint is built with ten cables and nothing drawn |
 | An end that reaches nothing | `loose-end:C1:start` |
 
@@ -86,17 +88,40 @@ A question lists at most eight candidates (`CANDIDATES`). See [Questions](@/docs
 ## Sites
 
 Some exports draw each piece of equipment at one place as its own point: PoP and OLT, house transfer point and
-splitter, transformer and switchgear. With `Reach::sites()`, a line end touching several points joins each of them,
-up to eight. Which of them the cable enters is left open: tracing passes through the site, and none of its points
-alone carries what lies behind it. Without sites, the same drawing is a `several-candidates` question, which is what
-you want for points stacked by mistake.
+splitter, transformer and switchgear, a few millimetres apart. With `Reach::sites(0.01)`, points within a centimetre of
+each other, one after another, are one site. A line end that reaches one of them, by touch or within reach, joins
+every one, each with its own distance. Which of them the cable enters is left open: tracing passes through the site,
+and none of its points alone carries what lies behind it.
+
+A line end reaching two sites, or a site and another object, is a question; so is a site of more than eight points,
+which is no site but a crowd. Without sites, several points at one end are a `several-candidates` question, which is
+what you want for points stacked by mistake. `net.sites()` lists every site, members by id, to show on a map.
+
+```rust
+use utilnet::{Coord, Element, Network, Reach, Role};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    net.add(Element::point("PoP", Role::Source, "pop", Coord::new(0.0, 0.0)))?;
+    net.add(Element::point("OLT", Role::Device, "olt", Coord::new(0.0, 0.002)))?;
+    net.add(Element::line("F", "fibre", vec![Coord::new(1.5, 0.0), Coord::new(80.0, 0.0)]))?;
+    net.set_reach(Reach::new().object("pop", 3.0).sites(0.01));
+    assert_eq!(net.sites(), [["OLT", "PoP"]]);
+    let at_f: Vec<&str> = net.neighbours("F")?.into_iter().map(|(id, _)| id).collect();
+    assert_eq!(at_f, ["OLT", "PoP"]); // both, though only the PoP's kind has a reach
+    Ok(())
+}
+```
 
 ## Lines drawn through a point
 
 Cables are often drawn through a joint closure or a cabinet instead of ending there. With `Reach::through("joint")`, a
-joint lying on a line, away from its ends, joins the line (`Evidence::OnLine`). The line is not cut: it stays one
-element with your id. A line drawn through an open switch is therefore not separated by it; draw such lines ending at
-the switch. A part fed from both sides that way is a `several-sources` question.
+joint lying on a line, away from its ends, joins the line (`Evidence::OnLine`). The line keeps your id and stays one
+connection per joint. Tracing reads it as its pieces between the joints: a path names every joint it passes, and a
+joint carries the homes behind it.
+
+An open point on a line does not cut it; draw such lines ending at the switch. A part fed from both sides that way is a
+`several-sources` question.
 
 ```rust
 use utilnet::{Coord, Element, Network, Reach, Role};
@@ -108,8 +133,10 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::point("J", Role::Device, "joint", Coord::new(40.0, 0.0)))?;
     net.add(Element::line("B", "cable", vec![Coord::new(40.0, 0.0), Coord::new(40.0, 20.0)]))?;
     net.add(Element::point("H", Role::Consumer, "house", Coord::new(40.0, 20.0)))?;
+    net.add(Element::point("E", Role::Consumer, "house", Coord::new(100.0, 0.0)))?;
     net.set_reach(Reach::new().through("joint"));
-    assert_eq!(net.path_to_source("H")?, Some(vec!["H", "B", "J", "M", "S"]));
+    assert_eq!(net.path_to_source("E")?, Some(vec!["E", "M", "J", "M", "S"]));
+    assert_eq!(net.consumers_behind("J")?, ["E", "H"]); // the joint carries both
     Ok(())
 }
 ```

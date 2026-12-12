@@ -121,7 +121,7 @@ fn every_kind_of_change_in_sequence_matches_a_fresh_build() {
         |n| n.link("V-2", "NT-40").unwrap(),
         |n| n.separate("V-1", "S1").unwrap(),
         |n| n.add(Element::point("S2", Role::Source, "station", c(0.0, 0.0))).unwrap(),
-        |n| n.set_reach(Reach::new().sites()),
+        |n| n.set_reach(Reach::new().sites(0.01)),
         |n| n.link_by("S1", "V-1", "answer:ana").unwrap(),
     ];
     for step in steps {

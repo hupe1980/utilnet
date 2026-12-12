@@ -26,7 +26,7 @@
       "author": { "@type": "Person", "name": {{ config.author | json_encode | safe }}, "url": "https://github.com/hupe1980" },
       "sameAs": [{{ config.extra.crates_io | json_encode | safe }}, {{ config.extra.docs_rs | json_encode | safe }}],
       "isAccessibleForFree": true,
-      "keywords": "utility network, network topology, connectivity, GIS, topology validation, tracing, feeder, subnetwork, open point, midspan connectivity, FTTH, electricity, fibre, gas, water, district heating, Rust, WebAssembly"
+      "keywords": "utility network, network topology, connectivity, GIS, topology validation, tracing, feeder, subnetwork, open point, midspan connectivity, coincident connectivity, splice closure, network trace, dominator tree, FTTH, electricity, fibre, gas, water, district heating, Rust, WebAssembly"
     },
     {
       "@type": "FAQPage",
@@ -86,7 +86,7 @@
     <h2 id="how">From a drawing to a network</h2>
     <ol class="steps">
       <li><strong><code>Element</code></strong><span>sources, devices, consumers, lines and containers, with the ids of your data and the feeder they state</span></li>
-      <li><strong><code>set_reach</code></strong><span>how to infer the rest: touch, a reach per kind of object, sites, joints lines run through</span></li>
+      <li><strong><code>set_reach</code></strong><span>how to infer the rest: touch, a reach per kind of object, sites of points drawn close together, joints lines run through</span></li>
       <li><strong><code>link</code></strong><span>the connections your data record, with who recorded them: they always win</span></li>
       <li><strong><code>check</code></strong><span>every question in one list, the ones that leave the most end users in doubt first; always current</span></li>
       <li><strong><code>accept</code></strong><span>answers by id: accept, keep two elements apart, open a switch; replayed after the next import</span></li>
@@ -124,7 +124,7 @@
     <div class="grid features">
       <div class="card"><h3>Network operators</h3><p>Is our export traceable from every home to a station? Where not, which question settles the most homes?</p></div>
       <div class="card"><h3>GIS service providers</h3><p>Check a delivery before import: loose ends, stacked duplicates, mislabelled feeders, with ids the client can answer.</p></div>
-      <div class="card"><h3>Fibre planners</h3><p>Does every end user reach the point of presence through the drawn cables and the devices the tables name?</p></div>
+      <div class="card"><h3>Fibre planners</h3><p>Does every end user reach the point of presence, and which closures and sites does each home's path pass?</p></div>
       <div class="card"><h3>Power-flow users</h3><p>Turn a drawing into complete feeders, bounded by open points, for a load-flow or hosting-capacity tool.</p></div>
     </div>
   </section>

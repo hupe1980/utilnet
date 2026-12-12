@@ -66,13 +66,13 @@ The sector's own word goes in `kind`; the role decides how tracing treats it.
 
 | | |
 |---|---|
-| **Inferred connections** | at line ends by touch, near an object or near another line; at sites with several points; at joints lines are drawn through. Each with its evidence and distance |
+| **Inferred connections** | at line ends by touch, near an object or near another line; at sites of points drawn within a set distance; at joints lines are drawn through. Each with its evidence and distance |
 | **Recorded connections** | what the data or a reviewer state, with who recorded it; never overridden by inference |
 | **Reach per kind** | a cable stops at a station's wall but at a house's point: no single snapping tolerance |
 | **Always current** | every change shows in the next answer; nothing to re-run |
 | **Questions** | loose ends, several candidates, parts with no source or several, lengths shorter than the ends, mixed feeder labels; stable ids, most end users in doubt first |
 | **Answers** | link, separate, open a switch, accept; saved by id and replayed after the next import |
-| **Tracing** | sources, shortest way to a source, end users that lose supply without an element |
+| **Tracing** | sources, shortest way to a source naming every joint passed, end users that lose supply without an element |
 | **Feeders** | what hangs together between sources and open points, ready for a power-flow tool |
 | **Place** | cable in duct in trench, kept apart from connection |
 

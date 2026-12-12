@@ -6,7 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
 use crate::check::Asked;
-use crate::{Network, Role};
+use crate::geom::{along, to_line};
+use crate::{Network, Role, Shape, TOUCH};
 
 /// No part, no group, not reached.
 pub(crate) const NONE: usize = usize::MAX;
@@ -38,19 +39,28 @@ pub(crate) struct Index {
     part_reached: Vec<Vec<usize>>,
     /// The feeder group of each member (closed, not a source, not a container); `NONE` otherwise.
     pub(crate) group: Vec<usize>,
-    /// Steps from the nearest source and the element one step nearer to it; `NONE` when no source reaches it.
+    /// Steps from the nearest source; `NONE` when no source reaches it.
     pub(crate) steps: Vec<usize>,
+    /// Tracing reads a line with closed points of a passed-through kind on it as its pieces between them. Nodes
+    /// `0..n` are the elements (a cut line is its first piece), the others its further pieces.
+    pieces: Pieces,
+    /// Per node: steps from the nearest source and the node one step nearer to it, `NONE` when no source reaches it.
+    node_steps: Vec<usize>,
     parent: Vec<usize>,
-    /// The dominator tree below a virtual root that feeds every source: `idom` per element, `NONE` if unreached.
+    /// The dominator tree below a virtual root that feeds every source: `idom` per node, `NONE` if unreached.
     idom: Vec<usize>,
     dominated: Vec<Vec<usize>>,
-    /// Per element, the consumers that lose every source without it, by weight.
+    /// Per node, the consumers that lose every source without it, by weight.
     behind_count: Vec<u64>,
+    /// Per element, the same: for a cut line, without the whole line.
+    count: Vec<u64>,
+    /// When lines are cut: the dominator tree of the element graph, for what a whole cut line carries.
+    lines: Option<(Vec<usize>, Vec<Vec<usize>>)>,
     /// Every question of this state, asked on first use.
     pub(crate) asked: OnceLock<Asked>,
 }
 
-fn find(root: &mut [usize], mut i: usize) -> usize {
+pub(crate) fn find(root: &mut [usize], mut i: usize) -> usize {
     while root[i] != i {
         root[i] = root[root[i]];
         i = root[i];
@@ -131,11 +141,15 @@ impl Index {
         // Every source starts; an open element is entered and not left, unless it is a start.
         let mut sources: Vec<usize> = (0..n).filter(|&i| source(i)).collect();
         sources.sort_unstable_by_key(|&i| rank[i]);
-        let passes = |i: usize| source(i) || !e[i].open;
-        let (mut steps, mut parent) = (vec![NONE; n], vec![NONE; n]);
+        let pieces = Pieces::build(net, &rank, &adjacent);
+        let graph = pieces.graph.as_deref().unwrap_or(&adjacent);
+        let nodes = graph.len();
+        let owner = |v: usize| pieces.owner(v);
+        let passes = |v: usize| source(owner(v)) || !e[owner(v)].open;
+        let (mut node_steps, mut parent) = (vec![NONE; nodes], vec![NONE; nodes]);
         let mut queue = VecDeque::new();
         for &s in &sources {
-            steps[s] = 0;
+            node_steps[s] = 0;
             parent[s] = s;
             queue.push_back(s);
         }
@@ -143,32 +157,34 @@ impl Index {
             if !passes(v) {
                 continue;
             }
-            for &w in &adjacent[v] {
-                if steps[w] == NONE {
-                    steps[w] = steps[v] + 1;
+            for &w in &graph[v] {
+                if node_steps[w] == NONE {
+                    node_steps[w] = node_steps[v] + 1;
                     parent[w] = v;
                     queue.push_back(w);
                 }
             }
         }
+        let mut steps = node_steps[..n].to_vec();
+        for (v, &s) in node_steps.iter().enumerate().skip(n) {
+            let o = owner(v);
+            steps[o] = steps[o].min(s);
+        }
 
-        let (idom, dominated) = dominators(n, &sources, &adjacent, passes);
-        // Counts from the leaves of the dominator tree up.
-        let mut order: Vec<usize> = (0..n).filter(|&v| idom[v] == n).collect();
-        let mut k = 0;
-        while k < order.len() {
-            order.extend_from_slice(&dominated[order[k]]);
-            k += 1;
-        }
-        let mut behind_count = vec![0u64; n];
-        for &v in order.iter().rev() {
-            if e[v].role == Role::Consumer {
-                behind_count[v] = behind_count[v].saturating_add(weight(v));
+        let (idom, dominated) = dominators(nodes, &sources, graph, passes);
+        let consumer = |v: usize| if v < n && e[v].role == Role::Consumer { weight(v) } else { 0 };
+        let behind_count = counts(&idom, &dominated, consumer);
+        // A cut line is lost as a whole: what it carries is read from the element graph, where it is one node. Its
+        // pieces alone would miss what a ring feeds past each of them.
+        let mut count = behind_count[..n].to_vec();
+        let lines = pieces.graph.is_some().then(|| {
+            let (idom, dominated) = dominators(n, &sources, &adjacent, |v| source(v) || !e[v].open);
+            let whole = counts(&idom, &dominated, consumer);
+            for &line in pieces.of.keys() {
+                count[line] = whole[line];
             }
-            if idom[v] != n {
-                behind_count[idom[v]] = behind_count[idom[v]].saturating_add(behind_count[v]);
-            }
-        }
+            (idom, dominated)
+        });
         Index {
             rank,
             adjacent,
@@ -178,22 +194,41 @@ impl Index {
             part_reached,
             group,
             steps,
+            pieces,
+            node_steps,
             parent,
             idom,
             dominated,
             behind_count,
+            count,
+            lines,
             asked: OnceLock::new(),
         }
     }
 
     /// How many consumers, by weight, lose every source without `i`.
     pub(crate) fn behind_count(&self, i: usize) -> u64 {
-        self.behind_count[i]
+        self.count[i]
+    }
+
+    /// The nodes of an element: itself, and a cut line's further pieces.
+    fn nodes(&self, i: usize) -> Vec<usize> {
+        self.pieces.of.get(&i).cloned().unwrap_or_else(|| vec![i])
     }
 
     /// The consumers that lose every source without at least one of `set`: each counted once, however many of
     /// `set` stand before it. Elements no source reaches count themselves when they are consumers.
     pub(crate) fn behind_any(&self, net: &Network, set: &[usize]) -> u64 {
+        let consumer = |i: &usize| net.elements[*i].role == Role::Consumer;
+        let weight = |i: usize| u64::from(net.elements[i].weight);
+        if set.iter().any(|i| self.pieces.of.contains_key(i)) {
+            // A cut line counts as a whole: listed, each consumer once.
+            let mut lost: std::collections::HashSet<usize> = set.iter().copied().filter(consumer).collect();
+            for &i in set {
+                lost.extend(self.behind(i).into_iter().filter(consumer));
+            }
+            return lost.into_iter().map(weight).fold(0, u64::saturating_add);
+        }
         let marked: std::collections::HashSet<usize> = set.iter().copied().collect();
         // Whether a strict dominator of each element visited is marked, remembered along the way.
         let mut covered: HashMap<usize, bool> = HashMap::new();
@@ -201,8 +236,8 @@ impl Index {
         let mut total = 0u64;
         for &d in &marked {
             if self.idom[d] == NONE {
-                if net.elements[d].role == Role::Consumer {
-                    total = total.saturating_add(u64::from(net.elements[d].weight));
+                if consumer(&d) {
+                    total = total.saturating_add(weight(d));
                 }
                 continue;
             }
@@ -254,33 +289,181 @@ impl Index {
         out
     }
 
-    /// The way from `i` to its nearest source, both included.
+    /// The way from `i` to its nearest source, both included; a cut line once per piece it passes.
     pub(crate) fn path(&self, i: usize) -> Option<Vec<usize>> {
-        if self.parent[i] == NONE {
-            return None;
-        }
+        // A cut line starts from its piece nearest to a source; between equals the first.
+        let mut v = self
+            .nodes(i)
+            .into_iter()
+            .filter(|&v| self.parent[v] != NONE)
+            .min_by_key(|&v| self.node_steps[v])?;
         let mut path = vec![i];
-        let mut v = i;
         while self.parent[v] != v {
             v = self.parent[v];
-            path.push(v);
+            let o = self.pieces.owner(v);
+            if path.last() != Some(&o) {
+                path.push(o);
+            }
         }
         Some(path)
     }
 
     /// Every element that loses all its sources without `i`, `i` included if it is reached at all.
     pub(crate) fn behind(&self, i: usize) -> Vec<usize> {
-        if self.idom[i] == NONE {
-            return Vec::new();
+        let n = self.rank.len();
+        match &self.lines {
+            Some((idom, dominated)) if self.pieces.of.contains_key(&i) => {
+                if idom[i] == NONE {
+                    Vec::new()
+                } else {
+                    subtree(dominated, i)
+                }
+            }
+            _ if self.idom[i] == NONE => Vec::new(),
+            _ => subtree(&self.dominated, i).into_iter().filter(|&v| v < n).collect(),
         }
-        let mut out = Vec::new();
-        let mut todo = vec![i];
-        while let Some(v) = todo.pop() {
-            out.push(v);
-            todo.extend_from_slice(&self.dominated[v]);
-        }
-        out
     }
+}
+
+/// A line cut for tracing at the closed points of a passed-through kind lying on it.
+#[derive(Clone, Debug, Default)]
+struct Pieces {
+    /// The tracing graph, when any line is cut; otherwise tracing reads the element graph.
+    graph: Option<Vec<Vec<usize>>>,
+    /// Per cut line, its nodes in order along it: the line itself first.
+    of: HashMap<usize, Vec<usize>>,
+    /// The line of each further piece, from node `elements` on.
+    lines: Vec<usize>,
+    elements: usize,
+}
+
+impl Pieces {
+    fn owner(&self, v: usize) -> usize {
+        if v < self.elements { v } else { self.lines[v - self.elements] }
+    }
+
+    /// Cuts every line at its closed partners of a passed-through kind more than [`TOUCH`] from its ends, in order
+    /// along it, the same place by id. Each other partner hangs on the piece at its nearest position along the line:
+    /// inference says where it met the line, a recorded partner is measured. An open point is no cut: a line is not
+    /// cut by a point drawn on it, so reachability stays that of the element graph.
+    fn build(net: &Network, rank: &[u32], adjacent: &[Vec<usize>]) -> Pieces {
+        let n = adjacent.len();
+        let e = &net.elements;
+        let mut pieces = Pieces { elements: n, ..Pieces::default() };
+        if net.reach.through_nothing() {
+            return pieces;
+        }
+        let inferred = &net.inference().along;
+        // Where `x` meets line `l`, in metres from its start.
+        let position = |l: usize, x: usize| -> f64 {
+            if let Some(&m) = inferred.get(&(l, x)) {
+                return m;
+            }
+            let Shape::Line(line) = &e[l].shape else { return 0.0 };
+            match &e[x].shape {
+                Shape::Point(c) => along(*c, line),
+                Shape::Line(other) => {
+                    let (a, b) = (other[0], other[other.len() - 1]);
+                    along(if to_line(a, line) <= to_line(b, line) { a } else { b }, line)
+                }
+            }
+        };
+        // Per cut line: the cut positions in order and, per cut point, its number.
+        let mut cuts: HashMap<usize, (Vec<f64>, HashMap<usize, usize>)> = HashMap::new();
+        for (l, el) in e.iter().enumerate() {
+            let (Shape::Line(_), Role::Line, Some([s, t])) = (&el.shape, el.role, el.ends()) else {
+                continue;
+            };
+            let mut on: Vec<(f64, usize)> = adjacent[l]
+                .iter()
+                .copied()
+                .filter(|&x| {
+                    let Shape::Point(c) = e[x].shape else { return false };
+                    !e[x].open
+                        && net.reach.passes(&e[x].kind)
+                        && c.distance(s) > TOUCH
+                        && c.distance(t) > TOUCH
+                })
+                .map(|x| (position(l, x), x))
+                .collect();
+            if on.is_empty() {
+                continue;
+            }
+            on.sort_by(|a, b| a.0.total_cmp(&b.0).then(rank[a.1].cmp(&rank[b.1])));
+            let mut nodes = vec![l];
+            for _ in &on {
+                nodes.push(n + pieces.lines.len());
+                pieces.lines.push(l);
+            }
+            pieces.of.insert(l, nodes);
+            let number = on.iter().enumerate().map(|(k, &(_, x))| (x, k)).collect();
+            cuts.insert(l, (on.into_iter().map(|(m, _)| m).collect(), number));
+        }
+        if cuts.is_empty() {
+            return pieces;
+        }
+        // The nodes of `l` that `x` joins: the pieces beside a cut, or the piece at its position.
+        let attach = |l: usize, x: usize| -> Vec<usize> {
+            let (Some((at, number)), Some(nodes)) = (cuts.get(&l), pieces.of.get(&l)) else { return vec![l] };
+            match number.get(&x) {
+                Some(&k) => vec![nodes[k], nodes[k + 1]],
+                None => {
+                    let m = position(l, x);
+                    vec![nodes[at.partition_point(|&c| c < m)]]
+                }
+            }
+        };
+        let total = n + pieces.lines.len();
+        let mut graph = vec![Vec::new(); total];
+        for (a, list) in adjacent.iter().enumerate() {
+            for &b in list.iter().filter(|&&b| a < b) {
+                for &u in &attach(a, b) {
+                    for &v in &attach(b, a) {
+                        graph[u].push(v);
+                        graph[v].push(u);
+                    }
+                }
+            }
+        }
+        let key = |v: usize| (rank[pieces.owner(v)], v);
+        for list in &mut graph {
+            list.sort_unstable_by_key(|&v| key(v));
+            list.dedup();
+        }
+        pieces.graph = Some(graph);
+        pieces
+    }
+}
+
+/// Per node, the weights of the consumers that lose every source without it, summed from the leaves of the
+/// dominator tree up.
+fn counts(idom: &[usize], dominated: &[Vec<usize>], weight: impl Fn(usize) -> u64) -> Vec<u64> {
+    let nodes = idom.len();
+    let mut order: Vec<usize> = (0..nodes).filter(|&v| idom[v] == nodes).collect();
+    let mut k = 0;
+    while k < order.len() {
+        order.extend_from_slice(&dominated[order[k]]);
+        k += 1;
+    }
+    let mut count = vec![0u64; nodes];
+    for &v in order.iter().rev() {
+        count[v] = count[v].saturating_add(weight(v));
+        if idom[v] != nodes {
+            count[idom[v]] = count[idom[v]].saturating_add(count[v]);
+        }
+    }
+    count
+}
+
+/// `start` and every node it dominates.
+fn subtree(dominated: &[Vec<usize>], start: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut todo = vec![start];
+    while let Some(v) = todo.pop() {
+        out.push(v);
+        todo.extend_from_slice(&dominated[v]);
+    }
+    out
 }
 
 /// The dominator tree of the network seen from a virtual root that feeds every source, after Cooper, Harvey and

@@ -43,12 +43,16 @@ q = "How do I answer a question so that it does not come back?"
 a = "Link what is joined, separate what is not, set the normally open switch open, or accept the question as it is, like an exception in a geodatabase topology. The next check reflects the answer at once. Answers refer to ids from your data: save them and replay them after the next import."
 
 [[extra.faq]]
-q = "My export draws PoP and OLT, or a transformer and its switchgear, at one point. What happens?"
-a = "By default a cable ending there is a several-candidates question, because points stacked by mistake look the same. Switch on sites with Reach::sites(): the cable joins each point of the site, and tracing passes through it."
+q = "My export draws PoP and OLT, or a transformer and its switchgear, a few millimetres apart. What happens?"
+a = "By default a cable ending there is a several-candidates question, because points stacked by mistake look the same. Switch on sites with Reach::sites(0.01): points within a centimetre of each other are one site, a cable that reaches one of them by touch or within reach joins each, and tracing passes through the site. net.sites() lists the sites for a map."
 
 [[extra.faq]]
 q = "Cables are drawn through joints instead of ending there. Can utilnet join them?"
-a = "Yes. Reach::through(\"joint\") joins every joint lying on a line to that line, with the evidence OnLine. The line is not cut, so it keeps your id."
+a = "Yes. Reach::through(\"joint\") joins every joint lying on a line to that line, with the evidence OnLine. The line keeps your id; tracing reads it as its pieces between the joints, so a home's path names every joint it passes and each joint carries the homes behind it."
+
+[[extra.faq]]
+q = "How do I list the splice closures a home's fibre passes?"
+a = "Set Reach::through(\"closure\") and ask path_to_source(home). A cable drawn through closures is traced as its pieces between them, so the path names each closure in order, such as [H, C, M, C, PoP], and consumers_behind(closure) lists the homes that lose service without it."
 
 [[extra.faq]]
 q = "Can I see who recorded a connection?"

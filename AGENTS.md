@@ -6,7 +6,7 @@ A network model for utilities in any sector. One crate, no required dependency.
 |---|---|
 | `src/lib.rs` | elements, roles, shapes, connections, placement, errors |
 | `src/connect.rs` | inference from the drawing (line ends, sites, points on lines), cached per state; `Reach`, `Basis`, `Evidence` |
-| `src/index.rs` | what tracing, checks and feeders read: ranks, parts, groups, dominator tree; built once per state |
+| `src/index.rs` | what tracing, checks and feeders read: ranks, parts, groups, lines cut at the points on them, dominator trees; built once per state |
 | `src/trace.rs` | sources, paths, consumers behind |
 | `src/check.rs` | questions and the checks, worked out once per state |
 | `src/answer.rs` | answers: accept, separate, set open |

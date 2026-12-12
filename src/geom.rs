@@ -15,6 +15,31 @@ pub(crate) fn to_segment(p: Coord, a: Coord, b: Coord) -> f64 {
     p.distance(Coord::new(a.x + t * dx, a.y + t * dy))
 }
 
+/// How far along a segment, from `a`, the point of it nearest to `p` lies.
+pub(crate) fn along_segment(p: Coord, a: Coord, b: Coord) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len2 = dx * dx + dy * dy;
+    if len2 == 0.0 {
+        return 0.0;
+    }
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0);
+    t * len2.sqrt()
+}
+
+/// How far along a line, from its start, the point of it nearest to `p` lies; the first nearest segment wins.
+pub(crate) fn along(p: Coord, line: &[Coord]) -> f64 {
+    let (mut best, mut at, mut walked) = (f64::INFINITY, 0.0, 0.0);
+    for w in line.windows(2) {
+        let d = to_segment(p, w[0], w[1]);
+        if d < best {
+            best = d;
+            at = walked + along_segment(p, w[0], w[1]);
+        }
+        walked += w[0].distance(w[1]);
+    }
+    at
+}
+
 /// The distance from a point to a line of several segments.
 pub(crate) fn to_line(p: Coord, line: &[Coord]) -> f64 {
     match line {
@@ -88,6 +113,10 @@ mod tests {
         assert_eq!(to_segment(Coord::new(5.0, 3.0), a, b), 3.0);
         assert_eq!(to_segment(Coord::new(13.0, 4.0), a, b), 5.0);
         assert_eq!(to_segment(Coord::new(1.0, 1.0), a, a), 2f64.sqrt());
+        assert_eq!(along_segment(Coord::new(4.0, 3.0), a, b), 4.0);
+        let bent = [a, b, Coord::new(10.0, 10.0)];
+        assert_eq!(along(Coord::new(11.0, 6.0), &bent), 16.0);
+        assert_eq!(along(Coord::new(-5.0, 0.0), &bent), 0.0);
     }
 
     #[test]
