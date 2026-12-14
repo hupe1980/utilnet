@@ -145,9 +145,9 @@ pub enum Role {
     Container,
 }
 
-/// The geometry of an element.
+/// The geometry of an element. With `serde`, the key is `point` or `line`.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(rename_all = "lowercase"))]
 pub enum Shape {
     /// Sources, devices and consumers.
     Point(Coord),

@@ -17,6 +17,7 @@ gas, water and district heating.
 ## Rust
 
 Requires Rust 1.85 or newer. Add `--features serde` for serialization.
+[Element shapes](https://hupe1980.github.io/utilnet/docs/getting-started/#element-shapes-in-json) use `point` and `line` in JSON.
 
 ```sh
 cargo add utilnet

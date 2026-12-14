@@ -1,4 +1,4 @@
-//! Store contract and role wire format.
+//! Store contract and JSON wire format.
 use utilnet::{MemoryStore, conformance};
 
 #[test]
@@ -16,6 +16,31 @@ fn roles_are_lowercase() {
         assert_eq!(serde_json::to_value(role).unwrap(), wire);
         assert_eq!(serde_json::from_value::<utilnet::Role>(wire).unwrap(), role);
         assert!(serde_json::from_value::<utilnet::Role>(serde_json::json!(old)).is_err());
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn element_shapes_are_lowercase() {
+    use serde_json::{from_value, json, to_value};
+    use utilnet::{Coord, Element, Role};
+
+    let a = Coord::new(0., 2.);
+    let b = Coord::new(3., 1.);
+    for (element, key, old, coordinates) in [
+        (Element::point("A", Role::Consumer, "house", a), "point", "Point", json!({"x":0., "y":2.})),
+        (
+            Element::line("L", "cable", vec![a, b]),
+            "line",
+            "Line",
+            json!([{"x":0., "y":2.}, {"x":3., "y":1.}]),
+        ),
+    ] {
+        let mut wire = to_value(&element).unwrap();
+        assert_eq!(wire["shape"], json!({(key): coordinates}));
+        assert_eq!(from_value::<Element>(wire.clone()).unwrap(), element);
+        wire["shape"] = json!({(old): coordinates});
+        assert!(from_value::<Element>(wire).is_err());
     }
 }
 

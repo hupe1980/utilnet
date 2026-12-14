@@ -66,6 +66,19 @@ per kind. Four builders add what your data state:
 - `.with_feeder(label)`: the feeder the data state, checked against the one utilnet finds.
 - `.with_weight(n)`: how many end users a consumer stands for, such as six flats behind one house connection.
 
+## Element shapes in JSON
+
+With the Rust `serde` feature, each element’s `shape` has one lowercase key.
+A point holds one coordinate. A line holds coordinates in drawing order.
+
+```json
+{"point":{"x":0.0,"y":2.0}}
+```
+
+```json
+{"line":[{"x":0.0,"y":2.0},{"x":3.0,"y":1.0}]}
+```
+
 ## Errors
 
 `add`, `link` and `place` refuse what cannot be right, naming the id: an id given twice, an unknown id, a shape that

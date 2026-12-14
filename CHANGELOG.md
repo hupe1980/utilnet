@@ -4,6 +4,8 @@
 
 ### Breaking changes
 
+- `Shape` now uses `point` and `line` as JSON keys. Rename `Point` and `Line`
+  in stored shapes before decoding them.
 - Serde omits `by` on unattributed links and `at` on questions without a
   location. Treat missing fields as absent. Explicit `null` still decodes
   as absent. Empty names and coordinates at the origin are preserved.
