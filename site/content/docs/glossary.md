@@ -1,10 +1,10 @@
 +++
 title = "Glossary"
-description = "The terms of utilnet in one place, with the words other tools and sectors use for them: basis, reach, survey, part, feeder, open point, dominator, consumers in doubt."
+description = "Definitions of reach, connection evidence, feeders, open points, dominators and other utility network terms."
 weight = 70
 
 [extra]
-search_title = "Glossary of utility network terms: feeder, open point, reach, dominator"
+search_title = "Utility network glossary"
 
 [[extra.terms]]
 term = "Accepted question"

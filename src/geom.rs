@@ -67,6 +67,15 @@ impl Grid {
         self.cells.entry(self.key(c)).or_default().push(value);
     }
 
+    /// Keep the smallest tie breaker in each group. Only valid when an entire group
+    /// occupies one cell and all its members give the same distance for every query.
+    pub(crate) fn retain_representatives<K: Ord, T: Ord>(&mut self, key: impl Fn(usize) -> (K, T)) {
+        for cell in self.cells.values_mut().filter(|v| v.len() > 1) {
+            cell.sort_unstable_by_key(|&i| key(i));
+            cell.dedup_by_key(|i| key(*i).0);
+        }
+    }
+
     /// Files a segment in every cell it passes, piece by piece, so that a long diagonal stays cheap.
     pub(crate) fn insert_segment(&mut self, a: Coord, b: Coord, value: usize) {
         let pieces = (a.distance(b) / self.cell).ceil().max(1.0) as usize;

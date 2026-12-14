@@ -1,0 +1,70 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "utilnet"
+# From python/Cargo.toml: the version and the readme. A static readme would resolve to the
+# crate's README.md when a wheel is built from the sdist.
+dynamic = ["version", "readme"]
+description = "Trace utility networks from GIS geometry, check connectivity and compare historical records in Python."
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+# Copies of the repository's files (`just python` checks they are identical).
+license-files = ["licenses/*"]
+authors = [{ name = "hupe1980" }]
+keywords = ["gis", "utility networks", "topology", "network tracing", "connectivity"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+[project.urls]
+Homepage = "https://hupe1980.github.io/utilnet/"
+Documentation = "https://hupe1980.github.io/utilnet/docs/python/"
+Repository = "https://github.com/hupe1980/utilnet"
+Changelog = "https://github.com/hupe1980/utilnet/blob/main/CHANGELOG.md"
+Issues = "https://github.com/hupe1980/utilnet/issues"
+
+[tool.maturin]
+module-name = "utilnet._native"
+features = ["pyo3/extension-module"]
+locked = true
+# A locally built extension or bytecode must never reach a wheel or the sdist.
+exclude = ["**/dist/**", "**/*.whl", "**/*.tar.gz", "**/__pycache__/**", "**/*.pyc", "**/*.so", "**/*.pyd", "**/*.dylib"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "RUF"]
+
+[tool.mypy]
+strict = true
+
+# `just python`: build, test, type-check.
+[dependency-groups]
+dev = [
+    "maturin>=1.16,<2",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "ruff>=0.13",
+]
+
+[tool.uv]
+# Rebuild when the Rust sources change, not only this file.
+cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "src/**/*.rs" }, { file = "../Cargo.toml" }, { file = "../src/**/*.rs" }]

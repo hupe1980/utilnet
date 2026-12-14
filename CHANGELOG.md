@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.0 (2026-12-14)
+
+### Breaking changes
+
+- Serde role names are lowercase. Convert stored values to `source`, `device`,
+  `consumer`, `line` or `container` before loading older records.
+- Line-end question variants now carry evidence. Update Rust match arms to use
+  struct patterns. Serde uses a `key` tag and kebab-case end and candidate names.
+  Question IDs are unchanged.
+
+### Added
+
+- Typed Python package for CPython 3.11 and newer.
+- `Store`, `MemoryStore` and `Edit` for historical reads by field day and record version.
+  Synchronous and async conformance checks include structured failure reports.
+- `basis` and `path_to_source_with_basis` explain connections. `elements_behind`
+  lists all elements that lose supply. `schematic` positions symbols for display.
+- `check_limit` returns the highest-priority questions. Inspect candidate distances,
+  render English or German messages and compare saved evidence with `review`.
+- `score` evaluates inferred connections against independent labels.
+
+### Performance
+
+- Reuse adjacency across switch changes and question ordering across ordinary
+  acceptances. Surveys skip coincident points of the same kind.
+
 ## 0.6.0 (2026-12-12)
 
 Reach from evidence, and answers that agree: a survey of line ends, check following tracing for open sources, and

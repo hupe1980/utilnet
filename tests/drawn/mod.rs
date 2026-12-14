@@ -597,13 +597,13 @@ impl Graph {
 
     /// The consumers fed now and not without the element: a source at a site of several stands for its site.
     pub fn behind(&self, id: &str) -> Vec<String> {
+        self.lost(id).into_iter().filter(|x| self.role[self.element(x)] == Role::Consumer).collect()
+    }
+    pub fn lost(&self, id: &str) -> Vec<String> {
         let i = self.element(id);
         let removed = if self.site[i].is_empty() { vec![i] } else { self.site[i].clone() };
         let (before, after) = (self.fed(&[]), self.fed(&removed));
-        (0..self.ids.len())
-            .filter(|&c| self.role[c] == Role::Consumer && before[c] && !after[c])
-            .map(|c| self.ids[c].clone())
-            .collect()
+        (0..self.ids.len()).filter(|&c| before[c] && !after[c]).map(|c| self.ids[c].clone()).collect()
     }
 
     pub fn weight_of(&self, id: &str) -> u64 {

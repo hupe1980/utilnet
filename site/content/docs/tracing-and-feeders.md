@@ -1,10 +1,10 @@
 +++
 title = "Tracing and feeders"
-description = "Network tracing in Rust: which sources feed an element, the shortest way to one through every joint passed, the end users that lose supply without it, and feeders for power flow."
+description = "Find the shortest path to a source, inspect each hop and identify customers who lose supply when an element is removed."
 weight = 40
 
 [extra]
-search_title = "Tracing, consumers behind an element and feeders for power flow"
+search_title = "Trace supply paths, outages and feeders"
 +++
 
 ## Open points
@@ -29,6 +29,9 @@ fn main() -> Result<(), utilnet::Error> {
     let net = street()?;
     assert_eq!(net.sources_of("H1")?, ["S1"]); // by id
     assert_eq!(net.path_to_source("H1")?, Some(vec!["H1", "C1", "S1"])); // fewest steps, ties by id
+    assert_eq!(net.elements_behind("C1")?, ["C1", "H1"]);
+    let path = net.path_to_source_with_basis("H1")?.unwrap();
+    assert_eq!(Some(path[0].basis), net.basis("C1", "H1")?);
     Ok(())
 }
 ```
@@ -37,6 +40,16 @@ A line drawn through joints of a kind lines [pass through](@/docs/connections.md
 as its pieces between them: the path lists the line once per piece and each joint between, such as
 `["H", "C", "M", "C", "PoP"]`, and each joint carries what lies behind it. The line keeps its id; nothing else changes.
 
+Each hop borrows the original evidence. A recorded link carries its optional author.
+Inferred joins distinguish touch, a point on a line and nearby objects or lines with
+their distance in metres. A source has zero hops. An unfed element has no path.
+
+## Whole outages
+
+`elements_behind(id)` lists every element losing its last source, including the cut
+itself if fed. A partly supplied line stays out. Sources grouped at one site count
+as a single feed. Results are in id order.
+
 ## Consumers behind
 
 `consumers_behind(id)` lists the consumers that lose every source without the element: in a ring, none. In graph
@@ -44,7 +57,7 @@ terms, the consumers the element dominates. For a line drawn through joints, tha
 by its weight: the end users who lose supply.
 
 Both read an index built once per state of the network: a dominator tree over all sources
-([how it works](@/docs/how-it-works.md#consumers-behind-an-element)). Counting for every element is near-linear; on a street of 480,000 elements, counting behind every one takes about a twentieth of a second. Listing
+([how it works](@/docs/how-it-works.md#consumers-behind-an-element)). See [measured costs](@/docs/guarantees.md#cost). Listing
 for every element would be quadratic in output alone, so colour a map with counts and list on demand.
 
 ## Feeders
@@ -86,7 +99,7 @@ fn main() -> Result<(), utilnet::Error> {
 | `questions` | the ids of the questions that touch it |
 
 Sources and containers are not elements of a feeder: a station feeds several. A part no source feeds is listed too,
-with no source, so nothing goes missing. A feeder is complete when a source feeds it and no open question touches it:
-what a power-flow tool can take as it is. Sources at several places raise a question;
+with no source, so nothing goes missing. A feeder is complete when a source feeds it and no open question touches it.
+A power-flow solver also needs equipment and load data. Sources at several places raise a question;
 [accept](@/docs/answers.md#a-meshed-part) it if the feeder runs meshed on purpose. Sources at one
 [site](@/docs/connections.md#sites) are one feed.

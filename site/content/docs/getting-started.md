@@ -9,8 +9,10 @@ search_title = "Getting started: a utility network from GIS data in Rust"
 
 ## Install
 
+Use Rust 1.85 or newer. For Python, see the [Python guide](@/docs/python.md).
+
 ```sh
-cargo add utilnet
+cargo add utilnet@0.7
 ```
 
 Add `--features serde` to serialise elements, connections, questions and feeders.

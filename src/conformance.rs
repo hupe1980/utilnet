@@ -1,0 +1,447 @@
+//! Shared black-box contract for stores. Use a fresh, isolated network per [Case].
+//! Use [verify] for a report or [Case::run_async] to drive an asynchronous adapter.
+//! Test physical range exclusion and concurrent writers separately in the database.
+
+use crate::{
+    Basis, Coord, Day,
+    Edit::{self, *},
+    Element, Error, Evidence, Network, Reach, Role, Store, StoreError, Version,
+};
+
+/// The first mismatch in one isolated case. Adapter error payloads stay private.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Failure {
+    /// Stable scenario name.
+    pub case: &'static str,
+    /// One-based request number, including head checks.
+    pub step: usize,
+    /// One of `head`, `apply`, `at` or `complete` (an extra reply).
+    pub operation: &'static str,
+    /// Expected observation and mismatch category or differing fixture field.
+    pub detail: String,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} step {} ({}): {}", self.case, self.step, self.operation, self.detail)
+    }
+}
+impl std::error::Error for Failure {}
+
+/// A step with store-local versions already resolved.
+#[derive(Debug)]
+pub enum Request<'a> {
+    /// Read the latest published revision.
+    Head,
+    /// Apply these edits on the given day against the given base.
+    Apply(&'a [Edit], Day, Version),
+    /// Read this day at the given revision.
+    At(Day, Version),
+}
+
+/// A successful reply. Return failures directly as `Err(StoreError)`.
+pub enum Reply {
+    /// Result of a head read or successful apply.
+    Version(Version),
+    /// A snapshot with default reach.
+    Snapshot(Box<Network>),
+}
+
+// Version references are ordinals of successful writes, never assumed backend version numbers.
+enum Step {
+    Head,
+    Apply(Day, usize, Vec<Edit>, Option<StoreError>),
+    At(Day, usize, Box<Network>),
+    FutureRead,
+    FutureWrite(Vec<Edit>),
+}
+
+/// State of one independent scenario. Loop until [Case::request] returns None.
+pub struct Case {
+    name: &'static str,
+    steps: Vec<Step>,
+    cursor: usize,
+    versions: Vec<Version>,
+}
+
+impl Case {
+    /// Stable scenario name for a test filter or failure report.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+    /// The next operation. A failed comparison leaves this operation pending.
+    pub fn request(&self) -> Option<Request<'_>> {
+        Some(match self.steps.get(self.cursor)? {
+            Step::Head => Request::Head,
+            Step::Apply(day, k, batch, _) => Request::Apply(batch, *day, self.versions[*k]),
+            Step::At(day, k, _) => Request::At(*day, self.versions[*k]),
+            Step::FutureRead => Request::At(0, Version::MAX),
+            Step::FutureWrite(batch) => Request::Apply(batch, 0, Version::MAX),
+        })
+    }
+
+    /// Run the remaining steps against a synchronous store.
+    pub fn run(mut self, store: &mut (impl Store + ?Sized)) -> Result<(), Failure> {
+        while let Some(request) = self.request() {
+            let reply = match request {
+                Request::Head => store.head().map(Reply::Version),
+                Request::Apply(batch, day, base) => store.apply(batch, day, base).map(Reply::Version),
+                Request::At(day, v) => store.at(day, v).map(|n| Reply::Snapshot(Box::new(n))),
+            };
+            self.check(reply)?;
+        }
+        Ok(())
+    }
+
+    /// Drive the remaining steps with a callback that can borrow a mutable connection
+    /// across awaits. The caller provides the runtime and a fresh store per case.
+    pub async fn run_async(
+        mut self,
+        mut dispatch: impl AsyncFnMut(Request<'_>) -> Result<Reply, StoreError>,
+    ) -> Result<(), Failure> {
+        while let Some(request) = self.request() {
+            let reply = dispatch(request).await;
+            self.check(reply)?;
+        }
+        Ok(())
+    }
+
+    /// Check the observation and advance on success. A mismatch names the case, step
+    /// and first different field. Backend diagnostic text stays private.
+    pub fn check(&mut self, reply: Result<Reply, StoreError>) -> Result<(), Failure> {
+        let failure =
+            |operation, detail| Failure { case: self.name, step: self.cursor + 1, operation, detail };
+        let Some(step) = self.steps.get(self.cursor) else {
+            return Err(failure("complete", "already complete".into()));
+        };
+        let last = *self.versions.last().unwrap();
+        let problem = match (step, reply) {
+            (Step::Head, Ok(Reply::Version(v))) if v == last => None,
+            (Step::Apply(_, _, _, None), Ok(Reply::Version(v))) if v > last && v < Version::MAX => {
+                self.versions.push(v);
+                None
+            }
+            (Step::At(_, _, expected), Ok(Reply::Snapshot(actual))) => difference(expected, *actual),
+            (Step::Apply(_, _, _, Some(expected)), Err(actual))
+                if canonical(actual.clone()) == canonical(expected.clone()) =>
+            {
+                None
+            }
+            (Step::FutureRead | Step::FutureWrite(_), Err(StoreError::UnknownVersion(Version::MAX))) => None,
+            (step, actual) => {
+                let expected = match step {
+                    Step::Head => "unchanged head".to_owned(),
+                    Step::At(..) => "snapshot".into(),
+                    Step::Apply(_, _, _, None) => "increasing version".into(),
+                    Step::Apply(_, _, _, Some(e)) => format!("{e:?}"),
+                    Step::FutureWrite(_) | Step::FutureRead => "UnknownVersion".into(),
+                };
+                let got = match actual {
+                    Ok(Reply::Version(v)) => format!("version {v}"),
+                    Ok(Reply::Snapshot(_)) => "snapshot".into(),
+                    Err(e) => match e {
+                        StoreError::Backend(_) => "backend failure",
+                        StoreError::Invalid(_) => "Invalid",
+                        StoreError::Empty => "Empty",
+                        StoreError::DuplicateLink(..) => "DuplicateLink",
+                        StoreError::MissingLink(..) => "MissingLink",
+                        StoreError::Conflict(_) => "Conflict",
+                        StoreError::UnknownVersion(_) => "UnknownVersion",
+                    }
+                    .into(),
+                };
+                Some(format!("expected {expected}, got {got}"))
+            }
+        };
+        if let Some(msg) = problem {
+            let operation = match step {
+                Step::Head => "head",
+                Step::At(..) | Step::FutureRead => "at",
+                Step::Apply(..) | Step::FutureWrite(_) => "apply",
+            };
+            return Err(failure(operation, msg));
+        }
+        self.cursor += 1;
+        Ok(())
+    }
+}
+
+fn canonical(mut error: StoreError) -> StoreError {
+    match &mut error {
+        StoreError::DuplicateLink(a, b) | StoreError::MissingLink(a, b) if a.as_str() > b.as_str() => {
+            std::mem::swap(a, b)
+        }
+        _ => {}
+    }
+    error
+}
+
+fn difference(expected: &Network, mut actual: Network) -> Option<String> {
+    if actual.reach() != &Reach::new() {
+        return Some("snapshot reach".into());
+    }
+    if expected.elements().count() != actual.elements().count() {
+        return Some("element count".into());
+    }
+    for e in expected.elements() {
+        let Some(a) = actual.element(&e.id) else {
+            return Some(format!("missing element {:?}", e.id));
+        };
+        let field = if e.role != a.role {
+            "role"
+        } else if e.kind != a.kind {
+            "kind"
+        } else if e.shape != a.shape {
+            "shape"
+        } else if e.open != a.open {
+            "open"
+        } else if e.weight != a.weight {
+            "weight"
+        } else if e.feeder != a.feeder {
+            "feeder"
+        } else if e.length != a.length {
+            "length"
+        } else {
+            continue;
+        };
+        return Some(format!("element {:?} {field}", e.id));
+    }
+    actual.set_reach(expected.reach().clone());
+    if expected.connections() != actual.connections() {
+        return Some("connection pair or basis".into());
+    }
+    if !actual.accepted().is_empty() {
+        return Some("unexpected acceptance".into());
+    }
+    if !actual.separations().is_empty() {
+        return Some("unexpected separation".into());
+    }
+    for e in expected.elements() {
+        let id = &e.id;
+        if expected.path_to_source_with_basis(id) != actual.path_to_source_with_basis(id) {
+            return Some(format!("path evidence for {id:?}"));
+        }
+        if expected.elements_behind(id) != actual.elements_behind(id)
+            || expected.count_behind(id) != actual.count_behind(id)
+        {
+            return Some(format!("outage for {id:?}"));
+        }
+    }
+    None
+}
+
+fn scenario(name: &'static str, steps: Vec<Step>) -> Case {
+    let mut checked = vec![Step::Head];
+    for step in steps {
+        let write = matches!(step, Step::Apply(..) | Step::FutureWrite(_));
+        checked.push(step);
+        if write {
+            checked.push(Step::Head);
+        }
+    }
+    Case { name, steps: checked, cursor: 0, versions: vec![0] }
+}
+
+fn write(day: Day, base: usize, batch: Vec<Edit>) -> Step {
+    Step::Apply(day, base, batch, None)
+}
+fn refuse(day: Day, base: usize, batch: Vec<Edit>, error: StoreError) -> Step {
+    Step::Apply(day, base, batch, Some(error))
+}
+fn read(day: Day, version: usize, elements: &[&Element], links: &[(&str, &str)]) -> Step {
+    let mut n = Network::new();
+    for &e in elements {
+        n.add(e.clone()).unwrap();
+    }
+    for &(a, b) in links {
+        n.link(a, b).unwrap();
+    }
+    Step::At(day, version, Box::new(n))
+}
+
+/// Named portable cases. Every invocation starts with empty version bindings.
+pub fn cases() -> Vec<Case> {
+    let point = |id: &str, kind: &str| Element::point(id, Role::Device, kind, Coord::new(0., 0.));
+    let old = point("A", "old");
+    let new = point("A", "new");
+    let corrected = point("A", "corrected");
+    let a = Element::point("A", Role::Source, "station", Coord::new(0., 0.));
+    let b =
+        Element::point("B", Role::Consumer, "house", Coord::new(10., 0.)).with_weight(3).with_feeder("west");
+    let both = || write(0, 0, vec![Put(a.clone()), Put(b.clone())]);
+    let link = || Link("A".into(), "B".into());
+    let keys = ["a", "b|c", "a|b", "c"].map(|id| point(id, "joint"));
+    let all = keys.iter().collect::<Vec<_>>();
+    let cable = Element::line("L", "line", vec![Coord::new(1., 0.), Coord::new(10., 0.)]).with_length(9.);
+    let mut inferred = Network::new();
+    inferred.add(a.clone()).unwrap();
+    inferred.add(cable.clone()).unwrap();
+    inferred.set_reach(Reach::new().object("station", 2.));
+    assert_eq!(
+        inferred.basis("L", "A").unwrap(),
+        Some(&Basis::Inferred(Evidence::NearObject { metres: 1. }))
+    );
+    let change_back = || vec![both(), write(1, 1, vec![Put(new.clone())]), write(1, 2, vec![Put(a.clone())])];
+    let mut stale = change_back();
+    stale.extend([
+        refuse(2, 1, vec![link()], StoreError::Conflict(vec!["A".into()])),
+        read(2, 3, &[&a, &b], &[]),
+    ]);
+    let mut independent = change_back();
+    let changed = b.clone().with_open(true);
+    independent.extend([write(2, 1, vec![Put(changed.clone())]), read(2, 4, &[&a, &changed], &[])]);
+    let linked = &[("A", "B")];
+    let ab = &[&a, &b];
+    vec![
+        scenario(
+            "scheduled",
+            vec![
+                write(10, 0, vec![Put(old.clone())]),
+                write(20, 1, vec![Put(new.clone())]),
+                write(10, 2, vec![Put(corrected.clone())]),
+                read(9, 3, &[], &[]),
+                read(10, 2, &[&old], &[]),
+                read(19, 3, &[&corrected], &[]),
+                read(20, 3, &[&new], &[]),
+                read(20, 1, &[&old], &[]),
+                read(20, 0, &[], &[]),
+            ],
+        ),
+        scenario(
+            "link-life",
+            vec![
+                both(),
+                write(5, 1, vec![link()]),
+                refuse(3, 2, vec![Remove("A".into())], Error::UnknownId("A".into()).into()),
+                read(3, 2, ab, &[]),
+                read(5, 2, ab, linked),
+                write(6, 2, vec![Remove("A".into())]),
+                write(7, 3, vec![Put(a.clone())]),
+                read(6, 2, ab, linked),
+                read(6, 4, &[&b], &[]),
+                read(7, 4, ab, &[]),
+            ],
+        ),
+        scenario(
+            "key",
+            vec![
+                write(0, 0, keys.iter().cloned().map(Put).collect()),
+                write(1, 1, vec![Link("a".into(), "b|c".into()), Link("a|b".into(), "c".into())]),
+                read(1, 2, &all, &[("a", "b|c"), ("a|b", "c")]),
+                write(1, 2, vec![Unlink("b|c".into(), "a".into())]),
+                read(1, 3, &all, &[("a|b", "c")]),
+            ],
+        ),
+        scenario("stale", stale),
+        scenario("disjoint", independent),
+        scenario(
+            "neighbour",
+            vec![
+                both(),
+                write(1, 1, vec![link()]),
+                write(2, 2, vec![Put(changed.clone())]),
+                refuse(3, 2, vec![Remove("A".into())], StoreError::Conflict(vec!["B".into()])),
+                read(3, 3, &[&a, &changed], linked),
+                read(3, 2, ab, linked),
+            ],
+        ),
+        scenario(
+            "identity",
+            vec![
+                both(),
+                write(0, 1, vec![Put(a.clone())]),
+                write(0, 2, vec![Put(changed.clone())]),
+                refuse(
+                    0,
+                    1,
+                    vec![Put(b.clone()), link()],
+                    StoreError::Conflict(vec!["A".into(), "B".into()]),
+                ),
+                read(0, 1, ab, &[]),
+                read(0, 2, ab, &[]),
+                read(0, 3, &[&a, &changed], &[]),
+            ],
+        ),
+        scenario(
+            "rejection",
+            vec![
+                both(),
+                refuse(0, 1, vec![], StoreError::Empty),
+                refuse(0, 1, vec![Link("A".into(), "C".into())], Error::UnknownId("C".into()).into()),
+                refuse(
+                    0,
+                    1,
+                    vec![Unlink("B".into(), "A".into())],
+                    StoreError::MissingLink("A".into(), "B".into()),
+                ),
+                refuse(
+                    0,
+                    1,
+                    vec![Put(new.clone()), Put(Element::line("bad", "l", vec![]))],
+                    Error::Shape("bad".into()).into(),
+                ),
+                read(0, 1, ab, &[]),
+                write(1, 1, vec![link()]),
+                refuse(
+                    1,
+                    2,
+                    vec![Link("B".into(), "A".into())],
+                    StoreError::DuplicateLink("A".into(), "B".into()),
+                ),
+                refuse(
+                    1,
+                    2,
+                    vec![Put(Element::container("A", "duct", vec![Coord::new(0., 0.), Coord::new(1., 1.)]))],
+                    Error::NotConnectable("A".into()).into(),
+                ),
+                Step::FutureRead,
+                Step::FutureWrite(vec![Put(old.clone())]),
+                read(1, 2, ab, linked),
+                read(1, 1, ab, &[]),
+            ],
+        ),
+        scenario(
+            "unlink",
+            vec![
+                write(0, 0, vec![Put(a.clone()), Put(cable.clone()), Link("L".into(), "A".into())]),
+                read(0, 1, &[&a, &cable], &[("A", "L")]),
+                write(1, 1, vec![Unlink("A".into(), "L".into())]),
+                Step::At(1, 2, Box::new(inferred)),
+            ],
+        ),
+        scenario(
+            "gap",
+            vec![
+                write(2, 0, vec![Put(old.clone())]),
+                write(6, 1, vec![Remove("A".into())]),
+                write(10, 2, vec![Put(new.clone())]),
+                write(4, 3, vec![Put(corrected.clone())]),
+                write(8, 4, vec![Put(a.clone())]),
+                read(5, 5, &[&corrected], &[]),
+                read(6, 5, &[], &[]),
+                read(7, 5, &[], &[]),
+                read(8, 4, &[], &[]),
+                read(8, 5, &[&a], &[]),
+                read(10, 5, &[&new], &[]),
+            ],
+        ),
+    ]
+}
+
+/// Run every case in order. Collect the first mismatch per failing case.
+/// The factory must return a fresh isolated store for every invocation.
+pub fn verify<S: Store>(mut fresh: impl FnMut() -> S) -> Result<(), Vec<Failure>> {
+    let failures: Vec<_> = cases().into_iter().filter_map(|case| case.run(&mut fresh()).err()).collect();
+    if failures.is_empty() { Ok(()) } else { Err(failures) }
+}
+
+/// Exercise a factory. Panics on a contract violation, for use from a test.
+///
+/// ```
+/// utilnet::conformance::run(utilnet::MemoryStore::new);
+/// ```
+pub fn run<S: Store>(fresh: impl FnMut() -> S) {
+    if let Err(failures) = verify(fresh) {
+        panic!("{}", failures.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"));
+    }
+}

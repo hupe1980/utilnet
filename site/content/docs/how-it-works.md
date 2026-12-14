@@ -1,31 +1,21 @@
 +++
 title = "How it works"
-description = "The model behind utilnet: why GIS exports lose connectivity, five roles for every sector, connections with evidence, open points, parts, feeders and the consumers behind an element."
+description = "Understand the five element roles, open switches, feeder boundaries and the paths that supply each customer."
 weight = 15
 
 [extra]
-search_title = "How utility network connectivity is inferred from GIS drawings"
+search_title = "How utility network topology works"
 +++
 
-## The problem: drawings without connections
+## From geometry to a graph
 
-A utility network is a graph: a station feeds a cable, the cable ends in a cabinet, the cabinet feeds a house. A GIS
-stores it as geometry: points and lines with attributes. Which line ends where is often only *drawn*, not recorded.
-Exports to shapefiles, GeoPackage or CSV lose what topology the source system kept.
+A cable may end at a station wall a metre from the station point. A service line may
+stop exactly at a house. Give stations a reach of two metres and keep houses at
+the default touch distance. A single tolerance could join the wrong house.
 
-The usual repair is snapping: join every end to whatever lies within one tolerance. That fails both ways. A
-tolerance large enough for a cable that stops at a station's wall joins a service cable to the wrong house; one small
-enough for houses misses the station. The wrong joins look like the right ones, and every trace built on them
-inherits the error silently.
-
-utilnet makes three choices instead:
-
-1. **A reach per kind of object**, set by whoever knows the export: 2 m for stations, touch for houses.
-2. **Exactly one candidate, or a question.** Two cabinets in reach, two stacked points, an end that reaches nothing:
-   nothing is joined, and a question with a stable id says so. Where the drawing does say it (several pieces of
-   equipment at one site, a cable drawn through a joint), you switch it on and every candidate is joined.
-3. **Every connection keeps its evidence:** recorded (and by whom), touch, on the line, near an object or near a line,
-   with the distance.
+Recorded connections take priority. For inferred connections, utilnet keeps the
+evidence and flags unresolved line ends. Enable [sites and through points](@/docs/connections.md)
+when the drawing represents equipment that way.
 
 ## One model for every sector
 
@@ -51,18 +41,14 @@ a duct. See [Connections and evidence](@/docs/connections.md).
 
 ## Open points, parts and feeders
 
-An **open point** is a switch, fuse or valve that is open. It separates the network: tracing reaches it and stops.
-A switch that is open is still fed from both sides.
+An **open point** stops a trace. A switch may receive supply from either side.
 
-A **part** is what hangs together through closed elements. A part with no source cannot be supplied; a part fed from
-several places with no open point between them is a meshed or mis-joined network. Both are questions. Sources at one
-site count as one place.
+A **part** connects elements through closed paths. A missing source or multiple
+supply locations raise a question. Sources at one site count as one location.
 
-A **feeder** is what hangs together behind its sources up to the open points: what an electricity operator calls a
-feeder or *Abgang*, and the ArcGIS Utility Network a *subnetwork*. utilnet lists every feeder with its sources, its
-elements in order from the source, the open points that bound it and the questions that touch it. A feeder that is
-fed (one source, the sources of one site, or several accepted as meshed) and has no open question is **complete**: ready
-for a power-flow calculation.
+A **feeder** groups connected elements up to the open points. A complete feeder has
+a supply and no unresolved questions. Supply the equipment data separately for
+power-flow calculations.
 
 ## Consumers behind an element
 
@@ -71,36 +57,9 @@ with rings, a home still fed another way is not lost. utilnet answers it exactly
 element when every way from every source to the consumer passes through it. In graph terms, the element
 **dominates** the consumer. One dominator tree over all sources answers the question for every element at once.
 
-## Questions, ordered by what they put in doubt
+## Review priorities
 
-Every question carries the number of end users it leaves in doubt: the consumers, by weight, of a part with no source
-or several, or those behind elements that state another feeder. `check()` returns the questions with the most first,
-so the first answer settles the most homes. See [Questions](@/docs/questions.md). Answers are kept by id and replayed after the next
-import: see [Answers](@/docs/answers.md).
-
-## Where it fits
-
-```text
-your export ──▶ your reader ──▶ utilnet ──▶ questions for a person or an assistant
- (Shapefile,     (columns to      │
-  GeoPackage,     roles, kinds,   ├──▶ traces for maps and reports
-  CSV, API)       metres)         └──▶ complete feeders for power flow
-```
-
-utilnet does no I/O and no projection: read the data with the crate of your choice, convert coordinates to metres in a
-projected system (such as ETRS89 / UTM), and add the elements with their own ids. It runs on a server, on the command
-line and in the browser through WebAssembly.
-
-## Compared with the ArcGIS Utility Network
-
-| ArcGIS Utility Network | utilnet |
-|---|---|
-| a GIS platform with editing, versions and services | a library: a model, inference, checks and tracing |
-| one network tolerance for the topology | a reach per kind of object |
-| coincident and midspan connectivity | sites and kinds lines pass through, off unless set |
-| subnetwork, subnetwork controller | feeder, source |
-| inconsistent subnetwork names (error 001890) | `mixed-feeders` question |
-| error features, dirty areas, validate topology | questions with stable ids, always current |
-
-utilnet is not affiliated with Esri. It suits a pipeline, a check before import, a browser tool or a research script;
-it does not replace a GIS.
+[`check()`](@/docs/questions.md) ranks questions by estimated consumer weight,
+then by ID. A high count helps prioritize investigation. It cannot predict how many
+customers a particular answer will resolve. [Review saved answers](@/docs/answers.md)
+after importing a new drawing.

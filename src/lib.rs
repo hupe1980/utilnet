@@ -1,19 +1,11 @@
-//! A network model for utilities: what is joined to what, how we know it, and what hangs on what.
+//! Build utility network topology from GIS geometry, inspect connection evidence and trace supply paths.
 //!
-//! Electricity, fibre, gas, water and heat networks share one shape. Sources feed devices and lines, lines end at
-//! devices and consumers, and lines lie in ducts and trenches. `utilnet` holds that shape for any sector:
+//! Use projected coordinates in metres. A [survey](Network::survey) measures gaps at line ends.
+//! Set a [reach](Reach) per kind of object and record known connections with [Network::link].
+//! Recorded connections take priority. Ambiguous ends become [questions](Question) for review.
 //!
-//! - **Reach from evidence:** a [survey](Network::survey) measures how far line ends stop from stations, cabinets and
-//!   each other, per kind, before any reach is set.
-//! - **Connection and place are separate.** Two cables in one trench lie next to each other; they are not joined.
-//! - **Every connection says how it is known:** recorded in the source data (and by whom), or inferred from the
-//!   drawing with the evidence and the distance. What cannot be inferred safely becomes a [`Question`].
-//! - **Nothing to re-run:** inferred connections and questions follow every change at once.
-//! - **Questions come in the order worth answering:** the ones that leave the most end users in doubt first.
-//! - **Answers are kept:** accept a question, keep two elements apart, open a switch; save them and replay them after
-//!   the next import.
-//! - **Tracing** answers which source feeds an element, by which path, and which consumers hang on it.
-//! - **Feeders** list what hangs together behind a source up to the open points, ready for a power-flow tool.
+//! Trace the result with [Network::path_to_source_with_basis], identify affected customers
+//! with [Network::consumers_behind] or query a historical snapshot with [MemoryStore].
 //!
 //! ```
 //! use utilnet::{Coord, Element, Network, Reach, Role};
@@ -32,8 +24,7 @@
 //! # Ok::<(), utilnet::Error>(())
 //! ```
 //!
-//! Every answer is the same whatever order the data arrive in, and the work stays proportional to the network:
-//! about 480,000 elements are connected in about half a second.
+//! Answers are independent of insertion order. Inference cost depends on the density of nearby candidates.
 //!
 //! # The calls
 //!
@@ -43,9 +34,13 @@
 //! | Measure | [`Network::survey`]: how far each line end stops from what lies around it, per kind, to set reach from |
 //! | Infer | [`Network::set_reach`]: a [`Reach`] per kind of object, [sites](Reach::sites) (listed by [`Network::sites`]), kinds lines pass [through](Reach::through) |
 //! | Record | [`Network::link`], [`Network::link_by`] (connections the data state), [`Network::place`] (cable in duct in trench) |
-//! | Ask | [`Network::check`]: every [`Question`], most consumers in doubt first |
+//! | Evaluate | [`Network::score`] compares inferred pairs with independent reference labels |
+//! | Ask | [`Network::check`] or [`Network::check_limit`] for the highest priority questions |
 //! | Answer | [`Network::accept`], [`Network::separate`], [`Network::set_open`]; saved with [`Network::accepted`] and [`Network::separations`] |
 //! | Trace | [`Network::sources_of`], [`Network::path_to_source`], [`Network::consumers_behind`], [`Network::count_behind`] |
+//! | Explain | [`Network::basis`], [`Network::path_to_source_with_basis`], [`Network::elements_behind`] |
+//! | History | [`Store`], [`MemoryStore`], [`conformance::run`], [`conformance::verify`] |
+//! | Draw | [`Network::schematic`] |
 //! | Hand on | [`Network::feeders`]: each [`Feeder`] with its sources, elements and open points |
 //!
 //! The [guide](https://hupe1980.github.io/utilnet/) explains the model, every question and the guarantees.
@@ -57,7 +52,7 @@
 //!
 //! # Feature flags
 //!
-//! - `serde`: `Serialize` and `Deserialize` for every public data type.
+//! - `serde`: `Serialize` and `Deserialize` for model data and edits. Roles use lowercase wire names.
 
 #![doc(
     html_logo_url = "https://hupe1980.github.io/utilnet/favicon.svg",
@@ -66,14 +61,21 @@
 
 mod answer;
 mod check;
+pub mod conformance;
 mod connect;
 mod feeder;
 mod geom;
 mod index;
+mod layout;
+mod score;
+pub use score::{InferenceScore, ScoreError};
+mod store;
+pub use store::{Day, Edit, MemoryStore, Store, StoreError, Version};
+pub use trace::Hop;
 mod survey;
 mod trace;
 
-pub use check::{Question, QuestionKind};
+pub use check::{Ambiguity, Language, Question, QuestionKind, Review};
 pub use connect::{Basis, CANDIDATES, Evidence, Reach, TOUCH};
 pub use feeder::Feeder;
 pub use survey::{EndSurvey, LineEnd, Near, Nearest, SURVEY_MAX};
@@ -96,8 +98,10 @@ use index::Index;
 #[doc = include_str!("../site/content/docs/getting-started.md")]
 #[doc = include_str!("../site/content/docs/connections.md")]
 #[doc = include_str!("../site/content/docs/questions.md")]
+#[doc = include_str!("../site/content/docs/records.md")]
 #[doc = include_str!("../site/content/docs/answers.md")]
 #[doc = include_str!("../site/content/docs/tracing-and-feeders.md")]
+#[doc = include_str!("../site/content/docs/guarantees.md")]
 struct DocumentedExamples;
 
 /// A position in metres, east and north, in a projected coordinate system.
@@ -125,6 +129,7 @@ impl Coord {
 /// What an element does in the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum Role {
     /// Feeds the network: a substation, a fibre exchange or point of presence, a gas station.
     Source,
@@ -186,6 +191,22 @@ fn is_one(w: &u32) -> bool {
 }
 
 impl Element {
+    /// Check that the shape fits the role and all coordinates are in range.
+    /// This performs the same geometry checks as [Network::add] without inserting anything.
+    pub fn validate(&self) -> Result<(), Error> {
+        let fits = match (&self.shape, self.role) {
+            (Shape::Point(c), Role::Source | Role::Device | Role::Consumer) => finite(*c),
+            (Shape::Line(points), Role::Line | Role::Container) => {
+                points.len() >= 2 && points.iter().all(|c| finite(*c))
+            }
+            _ => false,
+        };
+        if !fits {
+            return Err(Error::Shape(self.id.clone()));
+        }
+        Ok(())
+    }
+
     /// A source, device or consumer at a point.
     pub fn point(id: impl Into<String>, role: Role, kind: impl Into<String>, at: Coord) -> Element {
         Element {
@@ -368,16 +389,7 @@ impl Network {
         if self.by_id.contains_key(&element.id) {
             return Err(Error::DuplicateId(element.id));
         }
-        let fits = match (&element.shape, element.role) {
-            (Shape::Point(c), Role::Source | Role::Device | Role::Consumer) => finite(*c),
-            (Shape::Line(points), Role::Line | Role::Container) => {
-                points.len() >= 2 && points.iter().all(|c| finite(*c))
-            }
-            _ => false,
-        };
-        if !fits {
-            return Err(Error::Shape(element.id));
-        }
+        element.validate()?;
         self.changed();
         self.by_id.insert(element.id.clone(), self.elements.len());
         self.elements.push(element);
@@ -553,19 +565,36 @@ impl Network {
         sites.iter().map(|s| s.iter().map(|&i| self.elements[i].id.as_str()).collect()).collect()
     }
 
+    /// Direct neighbours, shared by review, tracing and layout across switch changes.
+    pub(crate) fn adjacency(&self) -> &[Vec<usize>] {
+        let inferred = self.inference();
+        inferred.adjacency.get_or_init(|| {
+            let n = self.elements.len();
+            let rank = &inferred.rank;
+            let mut adjacent = vec![Vec::new(); n];
+            for l in self.all_links() {
+                adjacent[l.a].push(l.b);
+                adjacent[l.b].push(l.a);
+            }
+            for list in &mut adjacent {
+                list.sort_unstable_by_key(|&j| rank[j]);
+                list.dedup();
+            }
+            adjacent
+        })
+    }
+
     /// The elements joined to this one, by id, with how each connection is known.
+    /// After the first lookup, work is proportional to the number of neighbours.
     pub fn neighbours(&self, id: &str) -> Result<Vec<(&str, &Basis)>, Error> {
         let i = self.index_of(id)?;
-        let mut out: Vec<(&str, &Basis)> = self
-            .all_links()
-            .filter_map(|l| match (l.a == i, l.b == i) {
-                (true, _) => Some((self.elements[l.b].id.as_str(), &l.basis)),
-                (_, true) => Some((self.elements[l.a].id.as_str(), &l.basis)),
-                _ => None,
+        Ok(self.adjacency()[i]
+            .iter()
+            .map(|&j| {
+                let basis = self.basis_at(i, j).expect("adjacency comes from connections");
+                (self.elements[j].id.as_str(), basis)
             })
-            .collect();
-        out.sort_by(|x, y| x.0.cmp(y.0));
-        Ok(out)
+            .collect())
     }
 
     /// Records that `inner` lies in `outer`: a cable in a duct, a duct in a trench or in a larger duct.
@@ -635,6 +664,48 @@ fn finite(c: Coord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_evidence_follows_edits_without_building_traces() {
+        let mut n = Network::new();
+        assert!(n.check_limit(0).is_empty());
+        assert!(n.inference.get().is_none() && n.cache.get().is_none());
+        n.add(Element::line("L", "line", vec![Coord::new(0., 0.), Coord::new(10., 0.)])).unwrap();
+        for (id, x) in [("Z", 0.), ("A", 10.)] {
+            n.add(Element::point(id, Role::Device, "p", Coord::new(x, 0.))).unwrap();
+        }
+        let verify = |n: &Network| {
+            let links = n.connections();
+            for e in n.elements() {
+                let mut expected: Vec<_> = links
+                    .iter()
+                    .filter_map(|l| {
+                        let peer = if l.a == e.id {
+                            &l.b
+                        } else if l.b == e.id {
+                            &l.a
+                        } else {
+                            return None;
+                        };
+                        Some((peer.as_str(), &l.basis))
+                    })
+                    .collect();
+                expected.sort_by_key(|pair| pair.0);
+                assert_eq!(n.neighbours(&e.id).unwrap(), expected);
+            }
+            assert!(n.cache.get().is_none());
+        };
+        verify(&n);
+        n.set_open("L", true).unwrap();
+        assert!(n.inference().adjacency.get().is_some());
+        verify(&n);
+        n.link_by("L", "Z", "survey").unwrap();
+        verify(&n);
+        assert_eq!(n.neighbours("Z").unwrap()[0].1, &Basis::Recorded { by: Some("survey".into()) });
+        n.separate("Z", "L").unwrap();
+        verify(&n);
+        assert!(n.neighbours("Z").unwrap().is_empty());
+    }
 
     #[test]
     fn open_states_and_acceptances_keep_inference() {

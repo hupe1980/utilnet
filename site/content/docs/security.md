@@ -1,10 +1,10 @@
 +++
 title = "Security"
-description = "The threats to a network model fed with data from elsewhere, and how utilnet answers each."
+description = "Check input limits, review ambiguous geometry and learn how to report a security issue privately."
 weight = 60
 
 [extra]
-search_title = "Security of a network model fed with untrusted GIS data"
+search_title = "Handling untrusted GIS data"
 +++
 
 utilnet works on data from elsewhere: exports, other teams' GIS, files of unknown origin. A panic, an endless loop, or
@@ -23,8 +23,8 @@ time and memory out of proportion to the input is a bug.
 | Check and tracing that disagree | an open source feeds in both; every answer is compared with plain searches on generated networks |
 | A survey that misreports or stalls | its distance is clamped to 1 mm … 100 m; it reads the drawing only and is compared with measuring every element |
 | Question ids that drift between imports | ids are built from your ids alone; part ids from the smallest id |
-| A question hidden by an acceptance nobody sees | `accepted()` lists every acceptance; accepted and asked together are every question |
-| A forged or stale answer replayed | `accept` refuses ids the current check does not ask, naming them escaped |
+| A question hidden by an acceptance nobody sees | `accepted()` lists saved IDs. Use `review` to check current evidence |
+| An unknown question ID | `accept` refuses ids the current check does not ask, naming them escaped |
 | A wrong join coming back on the next import | a separated pair is never inferred at any step; the later of `link` and `separate` wins |
 | Replaying thousands of answers | questions are worked out once per state; 10,000 acceptances are tested against a time bound |
 | One long line exhausting memory | the grid adapts its cell; a line across the whole plane is tested |

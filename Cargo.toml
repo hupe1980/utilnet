@@ -1,9 +1,9 @@
 [package]
 name = "utilnet"
-version = "0.6.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.85"
-description = "Utility network topology from GIS data for electricity, fibre, gas, water and heat: connections inferred with their evidence, reach set from a survey of line ends, questions instead of guesses, answers that survive re-import, tracing and feeders"
+description = "Build utility network topology from GIS geometry, trace supply paths and outages, and review inferred connections."
 documentation = "https://docs.rs/utilnet"
 homepage = "https://hupe1980.github.io/utilnet/"
 repository = "https://github.com/hupe1980/utilnet"
@@ -11,7 +11,7 @@ readme = "README.md"
 license = "MIT OR Apache-2.0"
 keywords = ["utility-network", "gis", "topology", "electricity", "fibre"]
 categories = ["science::geo", "data-structures", "algorithms"]
-include = ["/src", "/examples", "/README.md", "/site/includes", "/site/content/docs", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+include = ["/src", "/tests", "/examples", "/README.md", "/site/includes", "/site/content/docs", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [dependencies]
 serde = { version = "1.0.200", default-features = false, features = ["derive", "std"], optional = true }
@@ -29,3 +29,9 @@ all-features = true
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+[workspace]
+members = ["python"]
+
+[workspace.package]
+version = "0.7.0"

@@ -17,16 +17,16 @@
       "name": {{ config.extra.crate_name | json_encode | safe }},
       "description": {{ config.description | json_encode | safe }},
       "codeRepository": {{ config.extra.repository | json_encode | safe }},
-      "programmingLanguage": "Rust",
-      "runtimePlatform": "Rust {{ config.extra.msrv }} or newer",
+      "programmingLanguage": ["Rust", "Python"],
+      "runtimePlatform": "Rust {{ config.extra.msrv }} or newer, CPython 3.11 or newer",
       "softwareVersion": {{ config.extra.version | json_encode | safe }},
       "dateModified": {{ config.extra.reviewed | json_encode | safe }},
       "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "url": {{ (config.base_url ~ "/") | json_encode | safe }},
       "author": { "@type": "Person", "name": {{ config.author | json_encode | safe }}, "url": "https://github.com/hupe1980" },
-      "sameAs": [{{ config.extra.crates_io | json_encode | safe }}, {{ config.extra.docs_rs | json_encode | safe }}],
+      "sameAs": [{{ config.extra.crates_io | json_encode | safe }}, {{ config.extra.docs_rs | json_encode | safe }}, {{ config.extra.pypi | json_encode | safe }}],
       "isAccessibleForFree": true,
-      "keywords": "utility network, network topology, connectivity, GIS, topology validation, tracing, feeder, subnetwork, open point, midspan connectivity, coincident connectivity, splice closure, network trace, dominator tree, FTTH, electricity, fibre, gas, water, district heating, Rust, WebAssembly"
+      "keywords": "utility network topology, GIS connectivity, network tracing, Rust, Python"
     },
     {
       "@type": "FAQPage",
@@ -47,20 +47,20 @@
 <div class="wrap">
   <section class="hero">
     <div class="hero-text">
-    <p class="eyebrow">Rust crate · any utility · MIT or Apache-2.0</p>
-    <h1>Utility network topology from GIS data, <span class="accent">with evidence instead of guesses</span></h1>
-    <p class="lede">utilnet is a Rust library that turns a GIS export of an electricity, fibre, gas, water or heat
-      network into a traceable graph. It measures how the drawing's line ends meet, joins what the drawing shows, says how each connection is known, asks about
-      what it cannot settle, and traces the result: sources, paths, consumers behind, feeders.</p>
+    <p class="eyebrow">Rust and Python · any utility · MIT or Apache-2.0</p>
+    <h1>Utility network topology <span class="accent">from GIS data</span></h1>
+    <p class="lede">Trace a customer back to its source, find who loses supply after a cut and see the evidence for every connection. utilnet flags ambiguous line ends for review.</p>
     <div class="cta">
       <a class="btn btn-primary" href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
-      <a class="btn" href="{{ get_url(path='@/docs/questions.md') }}">Questions, not guesses</a>
+      <a class="btn" href="{{ get_url(path='@/docs/questions.md') }}">Review connections</a>
+      <a class="btn" href="{{ get_url(path='@/docs/python.md') }}">Python</a>
       <a class="btn" href="{{ config.extra.repository }}">GitHub</a>
     </div>
-    <pre class="install"><code>cargo add utilnet</code></pre>
+    <pre class="install"><code>cargo add utilnet@0.7</code></pre>
+    <pre class="install"><code>python -m pip install "utilnet&gt;=0.7,&lt;0.8"</code></pre>
     </div>
     <figure class="street" aria-labelledby="street-caption">
-      <figcaption id="street-caption"><strong>One street, two stations.</strong> The drawing as an export gives it; what utilnet makes of it.</figcaption>
+      <figcaption id="street-caption"><strong>One street, two stations.</strong> An open switch splits the street into two feeders.</figcaption>
       <svg viewBox="0 22 400 78" role="img" aria-label="A street between station S-WEST and station S-EAST with an open switch in the middle. The west feeder is complete. The east feeder has a service cable L2 that states the west feeder. A service L4 ends in the open, so house H4 has no source.">
         <g class="w"><path d="M22 60H110M110 60H198M110 60V75"/><circle cx="110" cy="60" r="3.5"/><circle cx="110" cy="75" r="3"/></g>
         <g class="e"><path d="M202 60H290M290 60H378M290 60V30"/><circle cx="290" cy="60" r="3.5"/><circle cx="290" cy="30" r="3"/></g>
@@ -82,19 +82,6 @@
     {% for s in section.extra.stats %}<li><strong>{{ s.value }}</strong><span>{{ s.label }}</span></li>{% endfor %}
   </ul>
 
-  <section aria-labelledby="how">
-    <h2 id="how">From a drawing to a network</h2>
-    <ol class="steps">
-      <li><strong><code>Element</code></strong><span>sources, devices, consumers, lines and containers, with the ids of your data and the feeder they state</span></li>
-      <li><strong><code>survey</code></strong><span>how far line ends stop from stations, cabinets and each other, per kind: the evidence to set reach from</span></li>
-      <li><strong><code>set_reach</code></strong><span>how to infer the rest: touch, a reach per kind of object, sites of points drawn close together, joints lines run through</span></li>
-      <li><strong><code>link</code></strong><span>the connections your data record, with who recorded them: they always win</span></li>
-      <li><strong><code>check</code></strong><span>every question in one list, the ones that leave the most end users in doubt first; always current</span></li>
-      <li><strong><code>accept</code></strong><span>answers by id: accept, keep two elements apart, open a switch; replayed after the next import</span></li>
-      <li><strong><code>feeders</code></strong><span>what hangs together behind each source, ready for a power-flow tool once complete</span></li>
-    </ol>
-  </section>
-
   <div class="split">
     <section>
       <h2 id="connect">Infer and ask</h2>
@@ -102,33 +89,11 @@
 {{ load_data(path="includes/snippet-connect.md", format="plain") | markdown | safe }}
     </section>
     <section>
-      <h2 id="trace">Trace and hand on</h2>
-      <p>Which source feeds a house, which houses hang on a cable, and the feeder as a whole.</p>
+      <h2 id="trace">Trace a supply path</h2>
+      <p>Find the source, affected customers and feeder boundaries.</p>
 {{ load_data(path="includes/snippet-trace.md", format="plain") | markdown | safe }}
     </section>
   </div>
-
-  <section aria-labelledby="why">
-    <h2 id="why">Built for data you did not draw</h2>
-    <div class="grid features">
-      <div class="card"><h3>No guesses</h3><p>A crossing is not a joint. An end near two cabinets, or on two stacked points, is a <a href="{{ get_url(path='@/docs/questions.md') }}">question</a> with a stable id, not the nearer one.</p></div>
-      <div class="card"><h3>Every connection says how</h3><p>Recorded, and by whom, or inferred by touch, on the line, near an object or near a line, with the distance. Recorded always wins; between inferences the strongest.</p></div>
-      <div class="card"><h3>Any order, same answer</h3><p>Shuffle the input: the same connections, question ids, feeders and lists. Thousands of generated networks are checked against plain searches on every run.</p></div>
-      <div class="card"><h3>Hostile input</h3><p>A line across the whole plane, thousands of stacked points, NaN reach: bounded time and memory, no panic. See <a href="{{ get_url(path='@/docs/security.md') }}">security</a>.</p></div>
-      <div class="card"><h3>Reach from evidence</h3><p>Before choosing a reach, <a href="{{ get_url(path='@/docs/connections.md') }}#setting-reach-from-a-survey">survey</a> the export: how far every line end stops from the nearest station, cabinet or cable, per kind.</p></div>
-      <div class="card"><h3>Answers that stay</h3><p>Accept a question, separate a wrong join, open a switch: the next check shows it at once. <a href="{{ get_url(path='@/docs/answers.md') }}">Answers</a> refer to your ids, so they survive the next export.</p></div>
-    </div>
-  </section>
-
-  <section aria-labelledby="who">
-    <h2 id="who">Who it is for</h2>
-    <div class="grid features">
-      <div class="card"><h3>Network operators</h3><p>Is our export traceable from every home to a station? Where not, which question settles the most homes?</p></div>
-      <div class="card"><h3>GIS service providers</h3><p>Check a delivery before import: loose ends, stacked duplicates, mislabelled feeders, with ids the client can answer.</p></div>
-      <div class="card"><h3>Fibre planners</h3><p>Does every end user reach the point of presence, and which closures and sites does each home's path pass?</p></div>
-      <div class="card"><h3>Power-flow users</h3><p>Turn a drawing into complete feeders, bounded by open points, for a load-flow or hosting-capacity tool.</p></div>
-    </div>
-  </section>
 
   <section aria-labelledby="docs">
     <h2 id="docs">Documentation</h2>
@@ -148,7 +113,7 @@
   </section>
 
   <section class="closing">
-    <h2>Know what your network is, and what it is not</h2>
+    <h2>Build your first network</h2>
     <div class="cta">
       <a class="btn btn-primary" href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
       <a class="btn" href="{{ config.extra.docs_rs }}">API reference</a>

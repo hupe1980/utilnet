@@ -47,7 +47,8 @@ fn stacked_points_make_short_questions() {
     let questions = net.check();
     assert!(start.elapsed() < limit(5000), "{:?}", start.elapsed());
     assert!(net.connections().is_empty());
-    let several: Vec<_> = questions.iter().filter(|q| q.kind == QuestionKind::SeveralCandidates).collect();
+    let several: Vec<_> =
+        questions.iter().filter(|q| matches!(q.kind, QuestionKind::SeveralCandidates { .. })).collect();
     assert_eq!(several.len(), 2000);
     assert!(several.iter().all(|q| q.elements.len() == 1 + CANDIDATES));
 }
@@ -311,8 +312,13 @@ fn the_largest_weights_do_not_overflow() {
 fn a_question_with_no_elements_displays_without_panicking() {
     use utilnet::Question;
     let kinds = [
-        QuestionKind::LooseEnd,
-        QuestionKind::SeveralCandidates,
+        QuestionKind::LooseEnd { end: utilnet::LineEnd::Start },
+        QuestionKind::SeveralCandidates {
+            end: utilnet::LineEnd::End,
+            reason: utilnet::Ambiguity::MultipleTargets,
+            total: 0,
+            candidates: vec![],
+        },
         QuestionKind::NoSource,
         QuestionKind::SeveralSources,
         QuestionKind::ShorterThanEnds { recorded: 1.0, ends: 2.0 },

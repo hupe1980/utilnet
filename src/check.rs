@@ -7,7 +7,7 @@ use std::fmt;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::{Coord, Network, Role, Shape, Shown};
+use crate::{Coord, LineEnd, Nearest, Network, Role, Shape, Shown};
 
 /// A recorded length may be this much shorter than the distance between the ends before it is a question: one metre
 /// for rounding.
@@ -15,15 +15,60 @@ pub(crate) const LENGTH_SLACK: f64 = 1.0;
 
 use crate::index::{NONE, members};
 
+/// Why a line end requires review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(rename_all = "kebab-case"))]
+pub enum Ambiguity {
+    /// More than one eligible target.
+    MultipleTargets,
+    /// Even one direct hit may belong to a site too large to join safely.
+    CrowdedSite,
+    /// More line ends coincide than a drawing can safely establish as one joint.
+    TooManyEnds,
+}
+
+impl Ambiguity {
+    /// Stable machine key for clients.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MultipleTargets => "multiple-targets",
+            Self::CrowdedSite => "crowded-site",
+            Self::TooManyEnds => "too-many-ends",
+        }
+    }
+}
+
+/// Language for the human explanation of a question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    /// Default language of Display.
+    English,
+    /// German.
+    German,
+}
+
 /// What a question is about.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", serde(tag = "key", rename_all = "kebab-case"))]
 pub enum QuestionKind {
     /// A line end that joins nothing. Many are plain ends of a cable; the question is whether something belongs there.
-    LooseEnd,
+    LooseEnd {
+        /// The unconnected end.
+        end: LineEnd,
+    },
     /// A line end within reach of several objects or lines, or touching several points: which one does it join?
-    SeveralCandidates,
+    SeveralCandidates {
+        /// The unresolved end.
+        end: LineEnd,
+        /// Why no choice was made.
+        reason: Ambiguity,
+        /// Distinct direct hits at the deciding stage, before truncation and site expansion.
+        total: usize,
+        /// Up to [crate::CANDIDATES] direct hits, by distance then id.
+        candidates: Vec<Nearest>,
+    },
     /// A connected part that no source feeds.
     NoSource,
     /// A connected part fed from several places with no open point between them: sources at different
@@ -64,42 +109,144 @@ pub struct Question {
     pub consumers: u64,
 }
 
+impl Question {
+    /// Stable machine key, independent of language and element ids.
+    pub fn key(&self) -> &'static str {
+        match self.kind {
+            QuestionKind::LooseEnd { .. } => "loose-end",
+            QuestionKind::SeveralCandidates { .. } => "several-candidates",
+            QuestionKind::NoSource => "no-source",
+            QuestionKind::SeveralSources => "several-sources",
+            QuestionKind::ShorterThanEnds { .. } => "shorter-than-ends",
+            QuestionKind::MixedFeeders { .. } => "mixed-feeders",
+        }
+    }
+
+    /// The line end, when the question concerns one.
+    pub fn end(&self) -> Option<LineEnd> {
+        match self.kind {
+            QuestionKind::LooseEnd { end } | QuestionKind::SeveralCandidates { end, .. } => Some(end),
+            _ => None,
+        }
+    }
+
+    /// False when some direct hits or members of a crowded site may be missing from
+    /// the consumer calculation. The weight always describes doubt, never guaranteed gain.
+    pub fn impact_complete(&self) -> bool {
+        match &self.kind {
+            QuestionKind::SeveralCandidates { reason, total, candidates, .. } => {
+                *reason != Ambiguity::CrowdedSite && candidates.len() == *total
+            }
+            _ => true,
+        }
+    }
+
+    /// Render on demand without changing any machine-readable fields.
+    pub fn message(&self, language: Language) -> String {
+        Explanation(self, language).to_string()
+    }
+}
+struct Explanation<'a>(&'a Question, Language);
+
 impl fmt::Display for Question {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let id = Shown(&self.id);
-        let first = Shown(self.elements.first().map_or("", String::as_str));
+        Explanation(self, Language::English).fmt(f)
+    }
+}
+impl fmt::Display for Explanation<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let q = self.0;
+        let de = self.1 == Language::German;
+        let first = Shown(q.elements.first().map_or("", String::as_str));
         let list = |items: &[String], sep: &str| {
             items.iter().map(|s| Shown(s).to_string()).collect::<Vec<_>>().join(sep)
         };
-        match &self.kind {
-            QuestionKind::LooseEnd => write!(f, "{id}: this end of {first} joins nothing"),
-            QuestionKind::SeveralCandidates => {
-                write!(
-                    f,
-                    "{id}: {first} could join {}",
-                    list(self.elements.get(1..).unwrap_or_default(), " or ")
-                )
+        write!(f, "{}: ", Shown(&q.id))?;
+        match &q.kind {
+            QuestionKind::LooseEnd { end } => {
+                if de {
+                    let side = if *end == LineEnd::Start { "Anfang" } else { "Ende" };
+                    write!(f, "{side} von {first} ohne Verbindung")
+                } else {
+                    write!(f, "this end of {first} joins nothing")
+                }
+            }
+            QuestionKind::SeveralCandidates { reason, total, candidates, .. } => {
+                let shown = candidates.len();
+                let ids = list(q.elements.get(1..).unwrap_or_default(), if de { " oder " } else { " or " });
+                match (reason, de) {
+                    (Ambiguity::CrowdedSite, true) => {
+                        write!(f, "{first}: zu viele Objekte am Standort bei {ids}")?
+                    }
+                    (Ambiguity::CrowdedSite, false) => write!(f, "{first}: crowded site at {ids}")?,
+                    (Ambiguity::TooManyEnds, true) => write!(f, "{first}: zu viele Leitungsenden bei {ids}")?,
+                    (Ambiguity::TooManyEnds, false) => write!(f, "{first}: too many touching ends at {ids}")?,
+                    (_, true) => write!(f, "{first}: mögliche Verbindung mit {ids}")?,
+                    (_, false) => write!(f, "{first} could join {ids}")?,
+                }
+                if shown < *total {
+                    if de {
+                        write!(f, " ({shown} von {total} angezeigt)")?;
+                    } else {
+                        write!(f, " (showing {shown} of {total})")?;
+                    }
+                }
+                Ok(())
+            }
+            QuestionKind::NoSource if de => {
+                write!(f, "{} Elemente ohne Einspeisung, darunter {first}", q.elements.len())
             }
             QuestionKind::NoSource => {
-                write!(f, "{id}: no source feeds {} element(s), among them {first}", self.elements.len())
+                write!(f, "no source feeds {} element(s), among them {first}", q.elements.len())
+            }
+            QuestionKind::SeveralSources if de => {
+                write!(f, "Einspeisungen ohne offene Trennstelle verbunden: {}", list(&q.elements, ", "))
             }
             QuestionKind::SeveralSources => {
-                write!(f, "{id}: sources joined without an open point: {}", list(&self.elements, ", "))
+                write!(f, "sources joined without an open point: {}", list(&q.elements, ", "))
             }
+            QuestionKind::ShorterThanEnds { recorded, ends } if de => write!(
+                f,
+                "{first}: erfasste Länge {} m, Abstand der Enden {} m",
+                recorded.to_string().replace('.', ","),
+                format!("{ends:.1}").replace('.', ",")
+            ),
             QuestionKind::ShorterThanEnds { recorded, ends } => {
-                write!(f, "{id}: {first} is recorded as {recorded} m, its ends are {ends:.1} m apart")
+                write!(f, "{first} is recorded as {recorded} m, its ends are {ends:.1} m apart")
             }
             QuestionKind::MixedFeeders { labels } => {
-                let labels: Vec<String> = labels.iter().map(|(l, n)| format!("{} ({n})", Shown(l))).collect();
-                write!(
-                    f,
-                    "{id}: one feeder, stated as {}; {} element(s) disagree, among them {first}",
-                    labels.join(", "),
-                    self.elements.len()
-                )
+                let names =
+                    labels.iter().map(|(l, n)| format!("{} ({n})", Shown(l))).collect::<Vec<_>>().join(", ");
+                if de {
+                    write!(
+                        f,
+                        "ein Abgang mit den Bezeichnungen {names}, {} Abweichungen, darunter {first}",
+                        q.elements.len()
+                    )
+                } else {
+                    write!(
+                        f,
+                        "one feeder, stated as {names}; {} element(s) disagree, among them {first}",
+                        q.elements.len()
+                    )
+                }
             }
         }
     }
+}
+
+/// Comparison with the visible facts of a saved question. No outcome changes an answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(rename_all = "lowercase"))]
+pub enum Review {
+    /// All visible fields agree and the impact scope is complete.
+    Unchanged,
+    /// At least one field differs, including a change in consumer weight.
+    Changed,
+    /// This id no longer arises in the current drawing.
+    Absent,
+    /// Visible facts agree but hidden targets or site members may differ.
+    Incomplete,
 }
 
 /// How a question's consumers in doubt depend on other answers.
@@ -117,8 +264,12 @@ enum Doubt {
 #[derive(Clone, Debug)]
 pub(crate) struct Asked {
     questions: Vec<Question>,
+    /// Base priority, unaffected by ordinary acceptances.
+    order: Vec<usize>,
     /// Per question, how its consumers in doubt depend on other answers.
     doubt: Vec<Doubt>,
+    /// Questions whose acceptance makes each part intentionally meshed.
+    meshes: HashMap<usize, Vec<usize>>,
     /// Question id → position.
     pub(crate) ids: HashMap<String, usize>,
 }
@@ -138,46 +289,87 @@ impl Network {
     ///
     /// The questions are worked out once per state of the network; accepting and checking again is cheap.
     pub fn check(&self) -> Vec<Question> {
-        let ix = self.index();
+        self.check_limit(usize::MAX)
+    }
+
+    /// The first `limit` open questions in [Self::check] order. Zero skips graph construction.
+    /// Only returned questions are cloned. Accepting a mesh can change the priority of other rows.
+    pub fn check_limit(&self, limit: usize) -> Vec<Question> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let asked = self.asked();
-        let meshed: Vec<usize> = self
-            .accepted
-            .iter()
-            .filter_map(|id| asked.ids.get(id))
-            .filter(|&&k| asked.questions[k].kind == QuestionKind::SeveralSources)
-            .filter_map(|&k| match &asked.doubt[k] {
-                Doubt::Parts(parts) => Some(parts),
-                _ => None,
-            })
-            .flatten()
-            .copied()
-            .collect();
-        let mut out: Vec<Question> = asked
+        let open = |k: usize| !self.accepted.contains(&asked.questions[k].id);
+        if self.accepted.is_empty() || asked.meshes.is_empty() {
+            return asked
+                .order
+                .iter()
+                .copied()
+                .filter(|&k| open(k))
+                .take(limit)
+                .map(|k| asked.questions[k].clone())
+                .collect();
+        }
+        // Reorder small keys, leaving potentially large lists of members in the cache.
+        let mut keys: Vec<_> = asked
             .questions
             .iter()
-            .zip(&asked.doubt)
-            .filter(|(q, _)| !self.accepted.contains(&q.id))
-            .map(|(q, doubt)| {
-                let mut q = q.clone();
-                match doubt {
-                    Doubt::Fixed => {}
-                    Doubt::Parts(parts) => {
-                        q.consumers = parts
-                            .iter()
-                            .filter(|p| !meshed.contains(p))
-                            .fold(0u64, |sum, &p| sum.saturating_add(ix.part_consumers[p]));
-                    }
-                    Doubt::Within(p) => {
-                        if meshed.contains(p) {
-                            q.consumers = 0;
-                        }
-                    }
-                }
+            .enumerate()
+            .filter(|(k, _)| open(*k))
+            .map(|(k, q)| (Reverse(self.impact(asked, k)), &q.id, k))
+            .collect();
+        if limit < keys.len() {
+            keys.select_nth_unstable(limit);
+            keys.truncate(limit);
+        }
+        keys.sort_unstable();
+        keys.into_iter()
+            .map(|(Reverse(consumers), _, k)| {
+                let mut q = asked.questions[k].clone();
+                q.consumers = consumers;
                 q
             })
-            .collect();
-        out.sort_by(|a, b| (Reverse(a.consumers), &a.id).cmp(&(Reverse(b.consumers), &b.id)));
-        out
+            .collect()
+    }
+
+    /// Compare a saved question with the current evidence, including already accepted
+    /// questions. Treat this question as reopened, keeping every other answer in effect.
+    /// No answer changes. Compare snapshots of the same network with the same reach.
+    pub fn review(&self, saved: &Question) -> Review {
+        let asked = self.asked();
+        let Some(&k) = asked.ids.get(&saved.id) else { return Review::Absent };
+        let current = &asked.questions[k];
+        if current.kind != saved.kind
+            || current.elements != saved.elements
+            || current.at != saved.at
+            || self.impact(asked, k) != saved.consumers
+        {
+            Review::Changed
+        } else if current.impact_complete() {
+            Review::Unchanged
+        } else {
+            Review::Incomplete
+        }
+    }
+
+    fn impact(&self, asked: &Asked, k: usize) -> u64 {
+        let meshed = |p: &usize| {
+            !self.accepted.is_empty()
+                && asked.meshes.get(p).is_some_and(|ids| {
+                    ids.iter().any(|&other| other != k && self.accepted.contains(&asked.questions[other].id))
+                })
+        };
+        match &asked.doubt[k] {
+            Doubt::Parts(parts) => {
+                let ix = self.index();
+                parts
+                    .iter()
+                    .filter(|p| !meshed(p))
+                    .fold(0u64, |sum, &p| sum.saturating_add(ix.part_consumers[p]))
+            }
+            Doubt::Within(p) if meshed(p) => 0,
+            _ => asked.questions[k].consumers,
+        }
     }
 
     /// Every question of the current state, accepted ones included.
@@ -249,8 +441,11 @@ impl Network {
                 for id in &q.elements {
                     let Some(&i) = self.by_id.get(id) else { continue };
                     // An open source stands for the parts it feeds.
-                    let around: &[usize] =
-                        if ix.part[i] == NONE && e[i].role == Role::Source { &ix.adjacent[i] } else { &[] };
+                    let around: &[usize] = if ix.part[i] == NONE && e[i].role == Role::Source {
+                        &self.adjacency()[i]
+                    } else {
+                        &[]
+                    };
                     for p in std::iter::once(i).chain(around.iter().copied()).map(|j| ix.part[j]) {
                         if p != NONE && !seen.contains(&p) && ix.part_feeds[p] != 1 {
                             seen.push(p);
@@ -293,7 +488,24 @@ impl Network {
             doubt.push(Doubt::Within(ix.part[members[0]]));
         }
 
+        for (q, scope) in out.iter_mut().zip(&doubt) {
+            if let Doubt::Parts(parts) = scope {
+                q.consumers = parts.iter().fold(0u64, |sum, &p| sum.saturating_add(ix.part_consumers[p]));
+            }
+        }
+        let mut order: Vec<_> = (0..out.len()).collect();
+        order.sort_unstable_by_key(|&k| (Reverse(out[k].consumers), &out[k].id));
         let ids = out.iter().enumerate().map(|(k, q)| (q.id.clone(), k)).collect();
-        Asked { questions: out, doubt, ids }
+        let mut meshes: HashMap<_, Vec<_>> = HashMap::new();
+        for (k, q) in out.iter().enumerate() {
+            if q.kind == QuestionKind::SeveralSources {
+                if let Doubt::Parts(parts) = &doubt[k] {
+                    for &p in parts {
+                        meshes.entry(p).or_default().push(k);
+                    }
+                }
+            }
+        }
+        Asked { questions: out, order, doubt, ids, meshes }
     }
 }

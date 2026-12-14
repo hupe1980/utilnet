@@ -15,6 +15,7 @@ pub const SURVEY_MAX: f64 = 100.0;
 /// One end of a line: its first or its last point, as question ids spell them (`:start`, `:end`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum LineEnd {
     /// The line's first point.
     Start,
@@ -25,6 +26,7 @@ pub enum LineEnd {
 /// What a [`Nearest`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum Near {
     /// A point: a station, cabinet, joint, house.
     Point,
@@ -130,6 +132,14 @@ impl Network {
             }
         }
 
+        // A survey returns one nearest point per kind. Coincident points always tie.
+        // This is local to the survey grid. Inference still sees every stacked point.
+        let bits = |x: f64| if x == 0. { 0 } else { x.to_bits() };
+        points.retain_representatives(|i| {
+            let Shape::Point(c) = e[i].shape else { unreachable!("point grid") };
+            ((bits(c.x), bits(c.y), &e[i].kind), &e[i].id)
+        });
+
         let mut lines: Vec<usize> = (0..e.len()).filter(|&i| line(i).is_some()).collect();
         lines.sort_unstable_by(|&a, &b| e[a].id.cmp(&e[b].id));
         let mut out = Vec::with_capacity(lines.len() * 2);
@@ -198,5 +208,15 @@ impl Network {
             }
         }
         out
+    }
+}
+
+impl LineEnd {
+    /// Stable spelling used in question ids and on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+        }
     }
 }

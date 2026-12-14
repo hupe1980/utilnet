@@ -45,3 +45,56 @@ impl Network {
         Ok(self.index().behind_count(i))
     }
 }
+
+/// One step toward the chosen source. The evidence belongs to the current network.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hop<'a> {
+    /// Nearer the starting element.
+    pub from: &'a str,
+    /// Nearer the source.
+    pub to: &'a str,
+    /// Recorded attribution or inference evidence.
+    pub basis: &'a crate::Basis,
+}
+
+impl Network {
+    /// How two elements are joined, or `None` if there is no direct connection.
+    /// Expected constant time after inference.
+    pub fn basis(&self, a: &str, b: &str) -> Result<Option<&crate::Basis>, Error> {
+        let (i, j) = (self.index_of(a)?, self.index_of(b)?);
+        Ok(self.basis_at(i, j))
+    }
+    pub(crate) fn basis_at(&self, i: usize, j: usize) -> Option<&crate::Basis> {
+        let key = (i.min(j), i.max(j));
+        if let Some(&k) = self.pairs.get(&key) {
+            return Some(&self.links[k].basis);
+        }
+        let inferred = self.inference();
+        inferred.pairs.get(&key).map(|&k| &inferred.links[k].basis)
+    }
+
+    /// The steps of [Self::path_to_source], with the evidence for each.
+    /// A source has an empty path of steps. An unfed element has no path.
+    pub fn path_to_source_with_basis(&self, id: &str) -> Result<Option<Vec<Hop<'_>>>, Error> {
+        let i = self.index_of(id)?;
+        Ok(self.index().path(i).map(|path| {
+            path.windows(2)
+                .map(|w| Hop {
+                    from: &self.elements[w[0]].id,
+                    to: &self.elements[w[1]].id,
+                    basis: self.basis_at(w[0], w[1]).expect("each path edge comes from a connection"),
+                })
+                .collect()
+        }))
+    }
+
+    /// All elements losing their last source, including the cut itself if fed, in id order.
+    /// A line still fed on any piece stays out. Sources sharing a site count as one feed.
+    pub fn elements_behind(&self, id: &str) -> Result<Vec<&str>, Error> {
+        let i = self.index_of(id)?;
+        let ix = self.index();
+        let mut out = ix.lost(i);
+        out.sort_unstable_by_key(|&k| ix.rank[k]);
+        Ok(out.into_iter().map(|k| self.elements[k].id.as_str()).collect())
+    }
+}

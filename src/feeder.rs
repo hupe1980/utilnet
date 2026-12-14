@@ -9,7 +9,7 @@ use crate::{Network, QuestionKind, Role};
 
 use crate::index::{NONE, members};
 
-/// What hangs together behind its sources, up to the open points: the unit a power-flow tool calculates.
+/// A connected group of elements bounded by sources and open points.
 ///
 /// A station with two cables to separate streets has two feeders; two cables that meet again in a closed ring are one.
 /// A part that no source feeds is a feeder without a source.
@@ -88,13 +88,14 @@ impl Network {
             }
         }
 
+        let adjacent = self.adjacency();
         let mut out: Vec<(u32, Feeder)> = groups
             .into_iter()
             .map(|(g, mut members)| {
                 members.sort_unstable_by_key(|&i| (ix.steps[i], ix.rank[i]));
                 let (mut sources, mut open) = (Vec::new(), Vec::new());
                 for &m in &members {
-                    for &y in &ix.adjacent[m] {
+                    for &y in &adjacent[m] {
                         if ix.group[y] != g {
                             if e[y].role == Role::Source {
                                 sources.push(y);

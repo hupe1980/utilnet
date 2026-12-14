@@ -27,8 +27,6 @@ pub(crate) fn members(labels: &[usize]) -> HashMap<usize, Vec<usize>> {
 pub(crate) struct Index {
     /// Each element's position when sorted by id.
     pub(crate) rank: Vec<u32>,
-    /// Neighbours by id.
-    pub(crate) adjacent: Vec<Vec<usize>>,
     /// The part of each closed element (joined through closed elements); `NONE` for open elements and containers.
     pub(crate) part: Vec<usize>,
     /// Per part root: its feeds, by site: the sources in it and the open sources joined to it.
@@ -44,6 +42,8 @@ pub(crate) struct Index {
     /// Tracing reads a line with closed points of a passed-through kind on it as its pieces between them. Nodes
     /// `0..n` are the elements (a cut line is its first piece), the others its further pieces.
     pieces: Pieces,
+    /// Number of reachable pieces per split line, including partially supplied open lines.
+    fed_pieces: HashMap<usize, usize>,
     /// Per node: steps from the nearest source and the node one step nearer to it, `NONE` when no source reaches it.
     node_steps: Vec<usize>,
     parent: Vec<usize>,
@@ -85,15 +85,7 @@ impl Index {
         let n = net.elements.len();
         let rank = net.inference().rank.clone();
         let e = &net.elements;
-        let mut adjacent = vec![Vec::new(); n];
-        for l in net.all_links() {
-            adjacent[l.a].push(l.b);
-            adjacent[l.b].push(l.a);
-        }
-        for list in &mut adjacent {
-            list.sort_unstable_by_key(|&j| rank[j]);
-            list.dedup();
-        }
+        let adjacent = net.adjacency();
         let closed = |i: usize| !e[i].open && e[i].role != Role::Container;
         let source = |i: usize| e[i].role == Role::Source;
         let member = |i: usize| closed(i) && !source(i);
@@ -173,8 +165,8 @@ impl Index {
             }
         }
         let alone: Vec<usize> = sources.iter().copied().filter(|&s| start[s] == NONE).collect();
-        let pieces = Pieces::build(net, &rank, &adjacent);
-        let graph = pieces.graph.as_deref().unwrap_or(&adjacent);
+        let pieces = Pieces::build(net, &rank, adjacent);
+        let graph = pieces.graph.as_deref().unwrap_or(adjacent);
         let nodes = graph.len();
         let owner = |v: usize| pieces.owner(v);
         let passes = |v: usize| source(owner(v)) || !e[owner(v)].open;
@@ -197,6 +189,11 @@ impl Index {
                 }
             }
         }
+        let fed_pieces = pieces
+            .of
+            .iter()
+            .map(|(&line, pieces)| (line, pieces.iter().filter(|&&v| node_steps[v] != NONE).count()))
+            .collect();
         let mut steps = node_steps[..n].to_vec();
         for (v, &s) in node_steps.iter().enumerate().skip(n) {
             let o = owner(v);
@@ -212,7 +209,7 @@ impl Index {
         // A cut line is lost as a whole: what it carries is read from the element graph, where it is one node. Its
         // pieces alone would miss what a ring feeds past each of them.
         let lines = pieces.graph.is_some().then(|| {
-            let (idom, dominated) = dominators(n, &alone, &starts, &adjacent, |v| source(v) || !e[v].open);
+            let (idom, dominated) = dominators(n, &alone, &starts, adjacent, |v| source(v) || !e[v].open);
             let whole = counts(&idom, &dominated, consumer);
             for &line in pieces.of.keys() {
                 count[line] = whole[line];
@@ -221,7 +218,6 @@ impl Index {
         });
         Index {
             rank,
-            adjacent,
             part,
             part_feeds,
             part_consumers,
@@ -229,6 +225,7 @@ impl Index {
             group,
             steps,
             pieces,
+            fed_pieces,
             node_steps,
             parent,
             idom,
@@ -315,7 +312,7 @@ impl Index {
         }
         // An open start is left to every side.
         let mut out: Vec<usize> = if e.role == Role::Source { vec![i] } else { Vec::new() };
-        for &y in &self.adjacent[i] {
+        for &y in &net.adjacency()[i] {
             if self.part[y] != NONE {
                 out.extend_from_slice(&self.part_reached[self.part[y]]);
             } else if net.elements[y].role == Role::Source {
@@ -346,7 +343,37 @@ impl Index {
         Some(path)
     }
 
-    /// Every element that loses all its sources without `i`, `i` included if it is reached at all.
+    // A partial outage does not take a line out of service. Count only previously fed pieces.
+    pub(crate) fn lost(&self, i: usize) -> Vec<usize> {
+        if self.pieces.of.is_empty() || self.pieces.of.contains_key(&i) {
+            return self.behind(i);
+        }
+        let root = if self.start[i] != NONE { self.starts_at + self.start[i] } else { i };
+        if self.idom[root] == NONE {
+            return vec![];
+        }
+        let mut lost = Vec::new();
+        let mut tally = HashMap::<usize, usize>::new();
+        for v in subtree(&self.dominated, root) {
+            if v >= self.starts_at {
+                continue;
+            }
+            let owner = self.pieces.owner(v);
+            if self.pieces.of.contains_key(&owner) {
+                *tally.entry(owner).or_default() += 1;
+            } else {
+                lost.push(owner);
+            }
+        }
+        for (line, count) in tally {
+            if count == self.fed_pieces[&line] {
+                lost.push(line);
+            }
+        }
+        lost
+    }
+
+    /// Original element nodes in the dominator subtree, for consumer queries.
     pub(crate) fn behind(&self, i: usize) -> Vec<usize> {
         let n = self.rank.len();
         match &self.lines {

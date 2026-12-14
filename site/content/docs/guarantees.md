@@ -1,6 +1,6 @@
 +++
 title = "Order and cost"
-description = "The same answers whatever order the data arrive in, and work proportional to the network, measured."
+description = "Order independence, measured performance and how to evaluate a reach policy against held-out labels."
 weight = 50
 
 [extra]
@@ -22,21 +22,22 @@ compared with plain searches: sources, the way to a source, consumers behind, fe
 
 ## Cost
 
-The work grows with the network, not with the length of a line or the size of the reach.
+Work depends on network size and the density of nearby features. Large reaches and
+crowded cells can increase the number of candidate pairs. The eight-item display cap
+limits retained details, while inference still considers all eligible candidates.
 
-| On a street of 484,001 elements (22,000 sections) | Time on a laptop |
+| On a street of 484,001 elements (22,000 sections) | Median of three release runs on Apple M4 Pro |
 |---|---|
-| `survey` every line end within 5 m | about 0.6 s |
-| infer the connections (first read after `set_reach`) | about 0.6 s |
-| `check` | about 0.1 s |
-| `accept` 22,000 saved answers, then `check` | about 0.005 s |
-| `feeders` | about 0.05 s |
-| `count_behind` for every element | about 0.05 s |
+| `survey` every line end within 5 m | 602 ms |
+| infer the connections (first read after `set_reach`) | 573 ms |
+| `check` | 86 ms |
+| `accept` 22,000 saved answers, then `check` | 3.8 ms |
+| `feeders` | 28 ms |
+| `count_behind` for every element | 34 ms |
 
-Run it yourself: `cargo run --release --example street -- 22000`.
+Construction is timed separately. To reproduce, run `cargo run --release --example street -- 22000`.
 
-The spatial grid adapts its cell to the data, so one line across the whole plane takes the memory of a short one, and
-a search near a line measures only the segments nearby, however many vertices the line has.
+The grid adjusts cell size to the extent of the drawing. A search measures candidate segments in nearby cells. Many vertices in one cell can still make a search expensive.
 
 Inference, tracing and questions are worked out on the first read after a change and kept until the next one:
 
@@ -45,3 +46,58 @@ Inference, tracing and questions are worked out on the first read after a change
 | `add`, `link`, `link_by`, `separate`, `set_reach` | again | again |
 | `set_open` | kept | again |
 | `accept`, `reopen`, `place` | kept | kept |
+
+The first `neighbours` call builds sorted adjacency from recorded and inferred links.
+Later calls look up just the incident pairs. Tracing and schematic layout reuse this
+adjacency. Switch changes preserve it. Review finds a saved question by id and compares
+its facts without cloning and sorting the full question list.
+
+## Testing a reach policy
+
+Use the same held-out drawing for both calls. The reference pairs stay outside
+the drawing. Adding them with `link` would remove them from evaluation.
+
+```rust
+use utilnet::{Coord, Element, LineEnd, Network, Reach, Role};
+
+let mut net = Network::new();
+net.add(Element::line("L", "cable", vec![Coord::new(0., 0.), Coord::new(10., 0.)]))?;
+net.add(Element::point("K", Role::Device, "joint", Coord::new(11., 0.)))?;
+let positives = [("L", "K")];
+let ends = [("L", LineEnd::End)];
+let touch = net.score(&positives, &[], &ends)?;
+assert_eq!((touch.missed, touch.loose, touch.precision()), (1, 1, None));
+net.set_reach(Reach::new().object("joint", 2.));
+let reach = net.score(&positives, &[], &ends)?;
+assert_eq!((reach.tp, reach.loose, reach.negatives), (1, 0, 0));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The second argument holds independently confirmed non-joins. Each unordered
+pair counts once. Contradictions fail even for recorded or unmapped pairs.
+Missing ids, self-pairs, containers and ends on non-lines contribute to
+`excluded`. An empty end list skips end evaluation. An ambiguous end and a
+missed pair can describe the same event, so keep those counts separate.
+
+Score each held-out group before accepting or separating. Remove feeder
+labels first. Pool disjoint groups by adding counts before computing rates.
+Review small groups for disclosure risk before sharing aggregate results.
+
+Run `cargo run --release --example score` in the repository. The invented example
+compares touch alone with a fixed reach on separate evaluation groups. Touch finds
+one of three known joins. Reach finds two, adds one known wrong join and makes
+one prediction without a label. Only three of four predictions can be judged.
+Precision on judged predictions is 2/3. Recall on known joins is also 2/3.
+
+Freeze the coordinate system, mapping, groups and policy before opening withheld labels.
+Keep recorded links separate. Count loose and ambiguous ends over eligible ends.
+A missing label cannot establish a wrong join. Rates with no denominator are unavailable.
+Positive-only labels cannot establish general precision. Review wrong joins alongside
+coverage before changing a policy. These invented scores say nothing about field accuracy.
+
+## Stacked points
+
+The survey needs one nearest point per kind. For points of the same kind at
+exactly the same coordinates it measures only the one with the smallest id.
+Positive and negative zero represent the same coordinate. Inference still sees
+every candidate, so a stack can still raise a question.

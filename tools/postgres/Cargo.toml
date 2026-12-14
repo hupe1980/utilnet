@@ -1,0 +1,14 @@
+[package]
+name = "utilnet-postgres-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# This integration probe has its own lockfile and no impact on the library or wheel.
+[workspace]
+
+[dependencies]
+utilnet = { path = "../..", version = ">=0.7", features = ["serde"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }

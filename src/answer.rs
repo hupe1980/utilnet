@@ -6,8 +6,9 @@ impl Network {
     /// Accepts a question as it is: a loose end that is the real end of a cable, sources meant to run meshed, a length
     /// that is right. [`check`](Network::check) no longer lists it.
     ///
-    /// The acceptance stays until [`reopen`](Network::reopen), whatever later changes do; save
-    /// [`accepted`](Network::accepted) and replay it after the next import. An id the current check does not ask
+    /// The acceptance stays until [`reopen`](Network::reopen), whatever later changes do. Keep the
+    /// original question and use [`review`](Network::review) to detect changed evidence before
+    /// replaying [`accepted`](Network::accepted) ids. An id the current check does not ask
     /// (accepted ones included) is refused: replaying an answer to a question that no longer arises tells you so.
     ///
     /// ```

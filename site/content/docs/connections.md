@@ -1,10 +1,10 @@
 +++
 title = "Connections and evidence"
-description = "How utilnet infers connectivity from GIS drawings: recorded, touch, sites, points on a line, near an object, near a line. The basis of every connection, and why there is no single tolerance."
+description = "Learn how line ends, sites and joints connect. Set distance limits by feature type and inspect the evidence behind each connection."
 weight = 20
 
 [extra]
-search_title = "Connections and evidence: line ends, sites, joints, reach per kind, no single tolerance"
+search_title = "GIS connectivity rules and connection evidence"
 +++
 
 GIS exports seldom say what is joined to what. A cable is drawn ending at a cabinet, near a station's wall, on top of

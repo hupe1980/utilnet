@@ -1,0 +1,187 @@
+from typing import Final, Literal, final
+
+__all__ = [
+    "Conflict",
+    "Edit",
+    "Element",
+    "EndSurvey",
+    "Error",
+    "Feeder",
+    "Hop",
+    "InferenceScore",
+    "MemoryStore",
+    "Nearest",
+    "Network",
+    "Question",
+    "__version__",
+]
+
+_Point = tuple[float, float]
+__version__: str
+
+class Error(ValueError): ...
+
+class Conflict(Error):
+    ids: list[str]
+
+@final
+class Element:
+    id: Final[str]
+    kind: Final[str]
+    role: Final[str]
+    open: Final[bool]
+    weight: Final[int]
+    points: Final[list[_Point]]
+    length: Final[float | None]
+    feeder: Final[str | None]
+    def with_feeder(self, label: str) -> Element: ...
+    @staticmethod
+    def point(
+        id: str,
+        role: Literal["source", "device", "consumer"],
+        kind: str,
+        at: _Point,
+        *,
+        open: bool = False,
+        weight: int = 1,
+    ) -> Element: ...
+    @staticmethod
+    def line(
+        id: str, kind: str, points: list[_Point], *, length: float | None = None, open: bool = False
+    ) -> Element: ...
+    @staticmethod
+    def container(id: str, kind: str, points: list[_Point]) -> Element: ...
+
+@final
+class Hop:
+    origin: Final[str]
+    target: Final[str]
+    basis: Final[str]
+    metres: Final[float | None]
+    by: Final[str | None]
+
+@final
+class Nearest:
+    id: Final[str]
+    kind: Final[str]
+    near: Final[str]
+    metres: Final[float]
+
+@final
+class EndSurvey:
+    line: Final[str]
+    end: Final[str]
+    at: Final[_Point]
+    nearest: Final[list[Nearest]]
+
+@final
+class Question:
+    key: Final[str]
+    end: Final[Literal["start", "end"] | None]
+    reason: Final[str | None]
+    total: Final[int | None]
+    candidates: Final[list[Nearest]]
+    impact_complete: Final[bool]
+    labels: Final[list[tuple[str, int]]]
+    recorded: Final[float | None]
+    ends: Final[float | None]
+    def render(self, language: Literal["en", "de"] = "en") -> str: ...
+    at: Final[_Point | None]
+    id: Final[str]
+    message: Final[str]
+    elements: Final[list[str]]
+    consumers: Final[int]
+
+@final
+class Feeder:
+    id: Final[str]
+    sources: Final[list[str]]
+    elements: Final[list[str]]
+    open_points: Final[list[str]]
+    questions: Final[list[str]]
+    complete: Final[bool]
+
+@final
+class InferenceScore:
+    tp: Final[int]
+    fp: Final[int]
+    missed: Final[int]
+    unknown: Final[int]
+    negatives: Final[int]
+    loose: Final[int]
+    ambiguous: Final[int]
+    ends: Final[int]
+    recorded: Final[int]
+    excluded: Final[int]
+    precision: Final[float | None]
+    recall: Final[float | None]
+    judged: Final[float | None]
+
+@final
+class Network:
+    def score(
+        self,
+        positive: list[tuple[str, str]],
+        negative: list[tuple[str, str]],
+        *,
+        ends: list[tuple[str, Literal["start", "end"]]] | None = None,
+    ) -> InferenceScore: ...
+    def __init__(self) -> None: ...
+    def __len__(self) -> int: ...
+    def add(self, element: Element) -> None: ...
+    def element(self, id: str) -> Element | None: ...
+    def link(self, a: str, b: str, *, by: str | None = None) -> None: ...
+    def place(self, inner: str, outer: str) -> None: ...
+    def separate(self, a: str, b: str) -> None: ...
+    def accept(self, question: str) -> None: ...
+    def reopen(self, question: str) -> bool: ...
+    def set_open(self, id: str, open: bool) -> None: ...
+    def set_reach(
+        self,
+        objects: dict[str, float] | None = None,
+        *,
+        lines: float | None = None,
+        sites: float | None = None,
+        through: list[str] | None = None,
+    ) -> None: ...
+    def ids(self) -> list[str]: ...
+    def survey(self, metres: float) -> list[EndSurvey]: ...
+    def sites(self) -> list[list[str]]: ...
+    def within(self, inner: str) -> list[str]: ...
+    def contents(self, outer: str) -> list[str]: ...
+    def accepted(self) -> list[str]: ...
+    def separations(self) -> list[tuple[str, str]]: ...
+    def neighbours(self, id: str) -> list[Hop]: ...
+    def review(
+        self, saved: Question
+    ) -> Literal["unchanged", "changed", "incomplete", "absent"]: ...
+    def connections(self) -> list[Hop]: ...
+    def basis(self, a: str, b: str) -> Hop | None: ...
+    def path_to_source_with_basis(self, id: str) -> list[Hop] | None: ...
+    def path_to_source(self, id: str) -> list[str] | None: ...
+    def sources_of(self, id: str) -> list[str]: ...
+    def elements_behind(self, id: str) -> list[str]: ...
+    def consumers_behind(self, id: str) -> list[str]: ...
+    def count_behind(self, id: str) -> int: ...
+    def check(self, limit: int | None = None) -> list[Question]: ...
+    def feeders(self) -> list[Feeder]: ...
+    def schematic(self, movable: list[str]) -> dict[str, _Point]: ...
+
+@final
+class Edit:
+    @staticmethod
+    def put(element: Element) -> Edit: ...
+    @staticmethod
+    def remove(id: str) -> Edit: ...
+    @staticmethod
+    def link(a: str, b: str) -> Edit: ...
+    @staticmethod
+    def unlink(a: str, b: str) -> Edit: ...
+
+@final
+class MemoryStore:
+    def __init__(self) -> None: ...
+    @property
+    def head(self) -> int: ...
+    def apply(self, edits: list[Edit], effective_day: int, base: int) -> int: ...
+    def at(self, day: int, known: int | None = None) -> Network: ...

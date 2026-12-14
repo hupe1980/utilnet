@@ -15,12 +15,12 @@
 
 <title>{% block title %}{{ page_title }}{% endblock %}</title>
 <meta name="description" content="{{ page_description }}">
-<link rel="canonical" href="{{ page_url }}">
+{% block canonical %}<link rel="canonical" href="{{ page_url }}">{% endblock %}
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
 <meta name="author" content="{{ config.author }}">
-<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+{% block robots %}<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">{% endblock %}
 
 {#- What a shared link shows: most readers see this before they decide to open it. -#}
 <meta property="og:type" content="{% if page %}article{% else %}website{% endif %}">
@@ -75,7 +75,7 @@
   <div class="site-inner footer-grid">
     <div>
       <p class="footer-brand"><strong>{{ config.extra.crate_name }}</strong></p>
-      <p class="muted">A network model for utilities. {{ config.extra.license }}.<br>Tested on invented networks only.</p>
+      <p class="muted">Utility networks in Rust and Python.<br>{{ config.extra.license }}.</p>
     </div>
     <nav aria-label="Documentation">
       <h2>Docs</h2>
@@ -85,6 +85,7 @@
     <nav aria-label="Project">
       <h2>Project</h2>
       <a href="{{ config.extra.repository }}">Source code</a>
+      <a href="{{ config.extra.pypi }}">PyPI</a>
       <a href="{{ config.extra.docs_rs }}">API reference</a>
       <a href="{{ config.extra.crates_io }}">crates.io</a>
       <a href="{{ config.extra.repository }}/blob/main/CHANGELOG.md">Changelog</a>

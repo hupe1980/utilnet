@@ -1,10 +1,10 @@
 +++
 title = "Questions"
-description = "What utilnet cannot settle from GIS data: loose ends, several candidates, unfed parts, mixed feeders. Stable ids, sorted by the end users each leaves in doubt."
+description = "Review unresolved connections, missing sources and conflicting feeder labels in order of estimated customer impact."
 weight = 30
 
 [extra]
-search_title = "Questions: loose ends, several candidates, parts and mixed feeders"
+search_title = "Find loose ends and disconnected utility customers"
 +++
 
 utilnet never guesses. What the data leave open is a `Question`: an id that stays the same however the data are
@@ -25,6 +25,11 @@ fn print_questions(net: &Network) {
 and from stated feeders. The ones that leave the most consumers in doubt come first, then by id. Answer from the top:
 [Answers](@/docs/answers.md) shows which call answers which kind.
 
+Use `net.check_limit(20)` (Python `net.check(limit=20)`) for the first screen.
+It returns up to 20 questions in exactly the order of `check()`. Zero skips the
+check. A positive limit bounds the output. The first call can still inspect the
+whole network. Refresh after an answer because priorities can change.
+
 ## The kinds
 
 | Id | Means | Elements |
@@ -37,6 +42,35 @@ and from stated feeders. The ones that leave the most consumers in doubt come fi
 | `mixed-feeders:<feeder id>` | the elements of one feeder state different feeders | the elements against the majority, by id |
 
 A part fed only by open sources beside it takes its smallest element's id instead: an open source may border two parts.
+
+## Reading the evidence
+
+Use `question.key()` and `question.end()` for filters. Element ids can contain punctuation.
+Keep the full question id as the key for saved answers.
+
+```rust
+use utilnet::{Language, Question, QuestionKind};
+
+fn review(q: &Question) {
+    println!("{}", q.message(Language::German));
+    if let QuestionKind::SeveralCandidates { end, reason, total, candidates } = &q.kind {
+        println!("{end:?} · {reason:?} · {} of {total}", candidates.len());
+        for hit in candidates {
+            println!("{:?} · {:?} · {} m", hit.id, hit.near, hit.metres);
+        }
+        if !q.impact_complete() {
+            println!("Some possible connections are outside this impact estimate.");
+        }
+    }
+}
+```
+
+The total counts distinct direct targets at the deciding step after separations.
+At most eight are shown, ordered by distance then id. A crowded site can have just one
+direct hit. In that case or when the list is truncated, the consumer estimate can omit
+affected parts. Even a complete estimate measures uncertainty, never guaranteed gain.
+With serde, read `kind.key` for the variant and `kind.end` for the line end.
+English and German messages are for display. Machine fields preserve raw ids.
 
 Many loose ends are plain ends of a cable: the question is whether something belongs there.
 

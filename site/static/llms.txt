@@ -1,11 +1,15 @@
 # utilnet
 
-> utilnet is a Rust library (no required dependency, no I/O, builds for WebAssembly) that holds a utility network of any sector (electricity, fibre, gas, water, district heating) as sources, devices, consumers, lines and the ducts and trenches they lie in. It infers which line ends are joined from a GIS drawing (touch, near an object within a reach set per kind, near another line; every point of a site of points drawn within a set distance) and joins points that lines are drawn through, tracing such lines as their pieces between those points, recording the basis of every connection; recorded connections always win and say who recorded them. Inference follows every change: there is no step to re-run. What it cannot settle (several candidates, a loose end, a part without a source or fed from several places (the sources of one site are one feed), a recorded length shorter than its ends, elements of one feeder stating different feeder names) becomes a question with a stable id, sorted by the end users it leaves in doubt (consumers counted by weight). Questions are answered by linking, separating two elements, setting a switch open or accepting the question; answers are kept by id, listed for saving and replayed after a re-import. Before reach is set, a survey lists for every line end the nearest point of each kind, the nearest other line end and the nearest other line, with distances. It traces sources, shortest paths, the consumers behind an element (dominator tree) and feeders (subnetworks between open points) for power flow. The same data in any order give the same answers. Licence: MIT OR Apache-2.0.
+> utilnet builds utility network topology from projected GIS geometry in Rust and Python. It traces supply paths, explains connections and flags unresolved line ends.
+
+Install with `cargo add utilnet@0.7` or `python -m pip install "utilnet>=0.7,<0.8"`. Coordinates are in metres. Recorded connections take priority over inferred connections.
 
 ## Docs
 
+- [Python](https://hupe1980.github.io/utilnet/docs/python/) includes typed examples for tracing, review and scoring.
+- [Records and schematics](https://hupe1980.github.io/utilnet/docs/records/) covers historical snapshots, store validation and layout.
 - [Getting started](https://hupe1980.github.io/utilnet/docs/getting-started/): install, elements, set_reach, check, trace, errors
-- [How it works](https://hupe1980.github.io/utilnet/docs/how-it-works/): why GIS exports lose connectivity, five roles for every sector, open points, parts, feeders, dominators, comparison with the ArcGIS Utility Network
+- [How it works](https://hupe1980.github.io/utilnet/docs/how-it-works/): why GIS exports lose connectivity, five roles for every sector, open points, parts, feeders, dominators
 - [Connections and evidence](https://hupe1980.github.io/utilnet/docs/connections/): recorded (by whom), touch, sites, points on a line, near an object, near a line; reach per kind, set from a survey of line ends; placement apart from connection
 - [Questions](https://hupe1980.github.io/utilnet/docs/questions/): every kind with its id, consumers in doubt, stated feeders as a second opinion
 - [Answers](https://hupe1980.github.io/utilnet/docs/answers/): link, separate, set open or accept each kind of question; save and replay answers after a re-import
@@ -19,3 +23,4 @@
 - [API reference](https://docs.rs/utilnet)
 - [Source code](https://github.com/hupe1980/utilnet)
 - [crates.io](https://crates.io/crates/utilnet)
+- [PyPI](https://pypi.org/project/utilnet/)

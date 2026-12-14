@@ -1,4 +1,5 @@
 /target/
+/tools/postgres/target/
 
 # The built documentation site.
 /site/public/
@@ -17,3 +18,11 @@
 # Bug reports and feature requests for upstream tools, collected while working: local only.
 /FEEDBACK_*.md
 
+# Python build and tool output (python/)
+__pycache__/
+*.so
+*.pyd
+/python/dist/
+/python/.pytest_cache/
+/python/.ruff_cache/
+/python/.mypy_cache/

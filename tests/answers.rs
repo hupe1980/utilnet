@@ -285,7 +285,7 @@ fn an_accepted_several_sources_part_counts_as_fed() {
     net.reopen("several-sources:S1");
     net.reopen("loose-end:D:end");
     assert_eq!(loose(&net).consumers, 9);
-    assert_eq!(net.check()[0].kind, QuestionKind::LooseEnd);
+    assert!(matches!(net.check()[0].kind, QuestionKind::LooseEnd { .. }));
 }
 
 #[test]
@@ -343,4 +343,178 @@ fn who_recorded_survives_json() {
     }
     let json = serde_json::to_string(&net.connections().into_iter().find(|l| l.b == "K2").unwrap()).unwrap();
     assert!(json.contains(r#""by":"answer:ana""#), "{json}");
+}
+
+fn candidates(count: usize, reverse: bool) -> Network {
+    let mut net = Network::new();
+    net.add(Element::line("L:1", "line", vec![c(0., 0.), c(10., 0.)])).unwrap();
+    for i in 0..count {
+        let k = if reverse { count - 1 - i } else { i };
+        net.add(Element::point(format!("K{k}"), Role::Consumer, "x", c(11., 0.))).unwrap();
+    }
+    net.set_reach(Reach::new().object("x", 2.));
+    net
+}
+
+#[test]
+fn bounded_evidence_survives_review() {
+    use utilnet::{Ambiguity, Language, LineEnd, Near};
+    let mut n = candidates(9, false);
+    let id = "several-candidates:L:1:end";
+    let get = |net: &Network| net.check().into_iter().find(|q| q.id == id).unwrap();
+    let q = get(&n);
+    assert_eq!(q, get(&candidates(9, true)));
+    assert_eq!(q.key(), "several-candidates");
+    assert_eq!(q.end(), Some(LineEnd::End));
+    assert!(!q.impact_complete());
+    let QuestionKind::SeveralCandidates { reason, total, candidates: hits, .. } = &q.kind else { panic!() };
+    assert_eq!((*reason, *total, hits.len()), (Ambiguity::MultipleTargets, 9, 8));
+    for (i, hit) in hits.iter().enumerate() {
+        assert_eq!(hit.id, format!("K{i}"));
+        assert_eq!((hit.near, hit.metres), (Near::Point, 1.));
+    }
+    assert!(q.message(Language::German).contains("8 von 9"));
+    assert!(q.to_string().contains("8 of 9"));
+    assert!(n.connections().is_empty());
+    n.accept(id).unwrap();
+    assert!(!asks(&n, id));
+    assert!(n.reopen(id));
+    assert_eq!(q, get(&n));
+    let changed = get(&candidates(8, false));
+    assert!(changed.impact_complete());
+    assert_ne!(q.kind, changed.kind);
+}
+
+#[test]
+fn candidate_classes_and_crowded_site() {
+    use utilnet::{Ambiguity, Near};
+    let mut n = Network::new();
+    n.add(Element::line("L", "line", vec![c(0., 0.), c(10., 0.)])).unwrap();
+    let mut many = n.clone();
+    for i in 0..9 {
+        n.add(Element::point(format!("P{i}"), Role::Device, "p", c(10. + i as f64 * 0.01, 0.))).unwrap();
+        many.add(Element::line(format!("Z{i}"), "line", vec![c(10., 0.), c(20., i as f64)])).unwrap();
+    }
+    n.set_reach(Reach::new().sites(0.02));
+    let mut lines = Network::new();
+    lines.add(Element::line("L", "line", vec![c(0., 0.), c(10., 0.)])).unwrap();
+    for x in [9., 11.] {
+        lines.add(Element::line(x.to_string(), "t", vec![c(x, -5.), c(x, 5.)])).unwrap();
+    }
+    lines.set_reach(Reach::new().lines(1.));
+    for (net, why, near, count) in [
+        (n, Ambiguity::CrowdedSite, Near::Point, 1),
+        (many, Ambiguity::TooManyEnds, Near::LineEnd, 9),
+        (lines, Ambiguity::MultipleTargets, Near::Line, 2),
+    ] {
+        let q = net.check().into_iter().find(|q| q.id == "several-candidates:L:end").unwrap();
+        assert_eq!(q.impact_complete(), count == 2);
+        let QuestionKind::SeveralCandidates { reason, total, candidates, .. } = q.kind else { panic!() };
+        assert_eq!((reason, total), (why, count));
+        assert!(candidates.iter().all(|hit| hit.near == near));
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn typed_questions_escape_text_without_changing_ids() {
+    use utilnet::{Language, Question};
+    let mut n = Network::new();
+    for id in ["a", "b"] {
+        n.add(Element::point(id, Role::Source, "s", c(0., 0.))).unwrap();
+        let k = format!("{id}\n");
+        n.add(Element::point(&k, Role::Device, "j", c(1., 0.)).with_feeder(id)).unwrap();
+        n.link(id, &k).unwrap();
+    }
+    n.link("a\n", "b\n").unwrap();
+    let mut other = candidates(9, false);
+    other.add(Element::line("short\n", "c", vec![c(100., 0.), c(110., 0.)]).with_length(2.)).unwrap();
+    let mut keys = std::collections::BTreeSet::new();
+    for q in n.check().into_iter().chain(other.check()) {
+        let value = serde_json::to_value(&q).unwrap();
+        assert_eq!(value["kind"]["key"], q.key());
+        keys.insert(q.key());
+        assert_eq!(serde_json::from_value::<Question>(value).unwrap(), q);
+        assert_ne!(q.to_string(), q.message(Language::German));
+        for msg in [q.to_string(), q.message(Language::German)] {
+            assert!(!msg.chars().any(char::is_control));
+        }
+    }
+    assert_eq!(keys.len(), 6);
+}
+
+#[test]
+fn review_saved_evidence() {
+    use utilnet::Review::*;
+    let get = |n: &Network| n.check().into_iter().find(|q| q.key() == "several-candidates").unwrap();
+    let mut n = candidates(9, false);
+    let partial = get(&n);
+    n.accept(&partial.id).unwrap();
+    assert_eq!(n.review(&partial), Incomplete);
+    n.separate("L:1", "K8").unwrap();
+    assert_eq!(n.review(&partial), Changed);
+    let complete = get(&candidates(8, true));
+    assert_eq!(n.review(&complete), Unchanged);
+    assert_eq!(n.accepted(), [partial.id.as_str()]);
+    assert!(!asks(&n, &partial.id));
+    let mut moved = complete.clone();
+    if let QuestionKind::SeveralCandidates { candidates, .. } = &mut moved.kind {
+        candidates[7].metres += 0.0001;
+    }
+    assert_eq!(moved.to_string(), complete.to_string());
+    assert_eq!(n.review(&moved), Changed);
+    let mut weight = complete.clone();
+    weight.consumers += 1;
+    assert_eq!(n.review(&weight), Changed);
+    n.set_reach(Reach::new());
+    assert_eq!(n.review(&complete), Absent);
+    assert!(n.reopen(&complete.id));
+}
+
+#[test]
+fn review_mesh_ignores_only_its_own_acceptance() {
+    use utilnet::Review::*;
+    let mut n = Network::new();
+    for id in ["A", "B"] {
+        n.add(Element::point(id, Role::Source, "s", c(0., 0.))).unwrap();
+    }
+    n.add(Element::point("H", Role::Consumer, "h", c(2., 0.)).with_weight(7)).unwrap();
+    n.add(Element::line("L", "line", vec![c(2., 0.), c(8., 0.)])).unwrap();
+    for id in ["A", "B"] {
+        n.link(id, "H").unwrap();
+    }
+    let questions = n.check();
+    let mesh = questions.iter().find(|q| q.key() == "several-sources").unwrap();
+    let end = questions.iter().find(|q| q.key() == "loose-end").unwrap();
+    assert_eq!(end.consumers, 7);
+    n.accept(&mesh.id).unwrap();
+    assert_eq!(n.review(mesh), Unchanged);
+    assert_eq!(n.review(end), Changed);
+    assert_eq!(n.check()[0].consumers, 0);
+    assert_eq!(n.accepted(), [mesh.id.as_str()]);
+}
+
+#[test]
+fn limited_review_tracks_visibility_and_mesh_priority() {
+    fn verify(net: &Network) {
+        let all = net.check();
+        for limit in [0, 1, 2, all.len(), usize::MAX] {
+            assert_eq!(net.check_limit(limit), all[..all.len().min(limit)]);
+        }
+    }
+    let mut net = meshed(4);
+    net.add(Element::point("extra", Role::Consumer, "h", c(700., 0.)).with_weight(2)).unwrap();
+    verify(&net);
+    assert_eq!(net.check_limit(1)[0].consumers, 4);
+    net.accept("several-sources:S1").unwrap();
+    verify(&net);
+    assert_eq!(net.check_limit(1)[0].id, "no-source:extra");
+    net.accept("no-source:extra").unwrap();
+    verify(&net);
+    assert!(net.reopen("several-sources:S1"));
+    verify(&net);
+    net.set_open("SW", true).unwrap();
+    verify(&net);
+    assert!(net.reopen("no-source:extra"));
+    verify(&net);
 }

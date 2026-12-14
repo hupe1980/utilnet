@@ -1,22 +1,25 @@
 # utilnet
 
 [![crates.io](https://img.shields.io/crates/v/utilnet.svg)](https://crates.io/crates/utilnet)
+[![PyPI](https://img.shields.io/pypi/v/utilnet)](https://pypi.org/project/utilnet/)
 [![docs.rs](https://img.shields.io/docsrs/utilnet)](https://docs.rs/utilnet)
 [![CI](https://github.com/hupe1980/utilnet/actions/workflows/ci.yml/badge.svg)](https://github.com/hupe1980/utilnet/actions/workflows/ci.yml)
 
 [![guide](https://img.shields.io/badge/guide-hupe1980.github.io%2Futilnet-0f766e)](https://hupe1980.github.io/utilnet/)
 
-**Utility network topology from GIS data, in Rust.** utilnet turns the geometry of an electricity, fibre, gas, water or
-heat network into a connected network: which cable ends in which cabinet, how each connection is known, which
-source feeds a house, and what hangs on a cable.
+**Utility network topology in Rust and Python.** Build a network from GIS geometry,
+trace a customer back to its source and find every element that loses supply after a cut.
+Each connection carries evidence. Ambiguous line ends become questions for review.
 
-GIS exports seldom state connections. A cable stops a metre short of a station, runs through a joint instead of
-ending there, or ends on two stacked points. utilnet joins what the drawing shows, records the evidence for every
-join, and turns what it cannot settle into questions with stable ids, ordered by how many end users they leave in
-doubt.
+Use projected coordinates in metres. The same model works for electricity, fibre,
+gas, water and district heating.
+
+## Rust
+
+Requires Rust 1.85 or newer. Add `--features serde` for serialization.
 
 ```sh
-cargo add utilnet
+cargo add utilnet@0.7
 ```
 
 ```rust
@@ -33,26 +36,43 @@ net.set_reach(Reach::new().object("station", 2.0));
 assert!(net.check().is_empty()); // nothing left open
 assert_eq!(net.sources_of("H1")?, ["S1"]);
 assert_eq!(net.path_to_source("H1")?, Some(vec!["H1", "C1", "S1"]));
+assert_eq!(net.elements_behind("C1")?, ["C1", "H1"]);
+assert_eq!(net.path_to_source_with_basis("H1")?.unwrap().len(), 2);
 assert_eq!(net.count_behind("C1")?, 6); // six flats hang on C1
-assert!(net.feeders()[0].is_complete()); // ready for power flow
+assert!(net.feeders()[0].is_complete());
 # Ok::<(), utilnet::Error>(())
 ```
 
-A street with a loose end and a mislabelled cable, answered by a reviewer
-([`examples/check.rs`](https://github.com/hupe1980/utilnet/blob/main/examples/check.rs)):
+For a review screen, use `net.check_limit(20)` in Rust or `net.check(limit=20)` in Python.
+Both return up to 20 open questions in the same order as a full check.
 
-```text
-Questions, the most end users in doubt first:
-   1 end user(s)  loose-end:L4:start: this end of L4 joins nothing
-   1 end user(s)  mixed-feeders:C3: one feeder, stated as E (4), W (1); 1 element(s) disagree, among them L2
-   1 end user(s)  no-source:H4: no source feeds 2 element(s), among them H4
+## Python
 
-Answered: linked L4 to C2, accepted ["mixed-feeders:C3"]; 0 question(s) left.
+Install with CPython 3.11 or newer.
+
+```sh
+python -m pip install "utilnet>=0.7,<0.8"
+```
+
+```python
+from utilnet import Element, Network
+
+net = Network()
+net.add(Element.point("S", "source", "station", (0, 0)))
+net.add(Element.line("L", "cable", [(1, 0), (12, 0)]))
+net.add(Element.point("H", "consumer", "house", (12, 0), weight=4))
+net.set_reach({"station": 2})
+path = net.path_to_source_with_basis("H")
+assert path and [(h.basis, h.metres) for h in path] == [("touch", None), ("near-object", 1)]
+assert [hop.target for hop in net.neighbours("L")] == ["H", "S"]
+assert net.elements_behind("L") == ["H", "L"]
+assert net.count_behind("L") == 4
+assert net.schematic(["L"])["H"] == (12, 0)
 ```
 
 ## One model for every sector
 
-The sector's own word goes in `kind`; the role decides how tracing treats it.
+Use `kind` for your terminology. Rust roles below use lowercase names in Python and serialized data.
 
 | Role | Electricity | Fibre | Gas, water, heat |
 |---|---|---|---|
@@ -62,54 +82,29 @@ The sector's own word goes in `kind`; the role decides how tracing treats it.
 | `Line` | cable | fibre cable | pipe |
 | `Container` | trench | duct, microduct, trench | trench, casing |
 
-## Features
+## Common tasks
 
-| | |
+| Task | API |
 |---|---|
-| **Inferred connections** | at line ends by touch, near an object or near another line; at sites of points drawn within a set distance; at joints lines are drawn through. Each with its evidence and distance |
-| **Recorded connections** | what the data or a reviewer state, with who recorded it; never overridden by inference |
-| **Reach per kind** | a cable stops at a station's wall but at a house's point: no single snapping tolerance |
-| **Survey** | how far every line end stops from the nearest point of each kind and the nearest other line: set reach from the export, not from a guess |
-| **Always current** | every change shows in the next answer; nothing to re-run |
-| **Questions** | loose ends, several candidates, parts with no source or several, lengths shorter than the ends, mixed feeder labels; stable ids, most end users in doubt first |
-| **Answers** | link, separate, open a switch, accept; saved by id and replayed after the next import |
-| **Tracing** | sources, shortest way to a source naming every joint passed, end users that lose supply without an element |
-| **Feeders** | what hangs together between sources and open points, ready for a power-flow tool |
-| **Place** | cable in duct in trench, kept apart from connection |
+| Measure gaps before setting a reach per kind | `survey`, `set_reach` |
+| Inspect a connection or a supply path | `basis`, `path_to_source_with_basis` |
+| Review ambiguous connections | `check`, `link`, `separate`, `accept`, `review` |
+| Compare inferred pairs with independent labels | `score` |
+| Identify outages and feeder boundaries | `elements_behind`, `consumers_behind`, `feeders` |
+| Rebuild a snapshot by field day and record version | `MemoryStore`, `at` |
+| Lay out symbols without changing geometry | `schematic` |
 
-| Question | Answer |
-|---|---|
-| `loose-end` | `link` the end, or `accept`: the cable ends there |
-| `several-candidates` | `link` the right one, or `separate` the wrong ones |
-| `no-source` | `link` the part, or `accept`: not in service yet |
-| `several-sources` | `set_open` the normally open point, or `accept`: meshed on purpose |
-| `shorter-than-ends` | fix the length, or `accept` |
-| `mixed-feeders` | `separate` a wrong join, or fix the label and `accept` |
-
-## Guarantees
-
-- **No guesses.** A crossing is not a joint; an end near two cabinets is a question.
-- **Same answer in any order.** Every list and id is ordered by element id.
-- **Hostile data.** Lines across the whole plane, thousands of stacked points, huge weights: bounded time and memory,
-  no panic; ids are escaped when printed.
-- **Fast.** 484,001 elements are connected and checked in under a second on a laptop
-  ([example](https://github.com/hupe1980/utilnet/blob/main/examples/street.rs)).
-- **No I/O, no dependencies.** Runs on servers and in the browser (WebAssembly); `serde` is optional.
-
-utilnet leaves to you: reading files, projecting coordinates into metres, sector rules, terminals inside a cabinet,
-power flow, and storage.
+The Rust core has no required dependencies and builds for WebAssembly. Your application
+handles file formats, coordinate conversion, persistent storage and power flow.
 
 ## Documentation
 
-[Guide](https://hupe1980.github.io/utilnet/) ·
-[Getting started](https://hupe1980.github.io/utilnet/docs/getting-started/) ·
-[Connections](https://hupe1980.github.io/utilnet/docs/connections/) ·
-[Questions](https://hupe1980.github.io/utilnet/docs/questions/) ·
-[Answers](https://hupe1980.github.io/utilnet/docs/answers/) ·
-[Tracing and feeders](https://hupe1980.github.io/utilnet/docs/tracing-and-feeders/) ·
-[API](https://docs.rs/utilnet) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
-
-Minimum Rust version 1.85. Before 1.0 the API may change; every change is in the changelog.
+[Rust guide](https://hupe1980.github.io/utilnet/docs/getting-started/) ·
+[Python guide](https://hupe1980.github.io/utilnet/docs/python/) ·
+[Records and store tests](https://hupe1980.github.io/utilnet/docs/records/) ·
+[API reference](https://docs.rs/utilnet) ·
+[Changelog](https://github.com/hupe1980/utilnet/blob/main/CHANGELOG.md) ·
+[Security](https://github.com/hupe1980/utilnet/blob/main/SECURITY.md)
 
 ## License
 

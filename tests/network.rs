@@ -41,8 +41,12 @@ fn ids(questions: &[Question]) -> Vec<&str> {
 }
 
 fn loose_ends(net: &Network) -> Vec<String> {
-    let mut out: Vec<String> =
-        net.check().into_iter().filter(|q| q.kind == QuestionKind::LooseEnd).map(|q| q.id).collect();
+    let mut out: Vec<String> = net
+        .check()
+        .into_iter()
+        .filter(|q| matches!(q.kind, QuestionKind::LooseEnd { .. }))
+        .map(|q| q.id)
+        .collect();
     out.sort();
     out
 }
@@ -314,7 +318,7 @@ fn questions_as_json() {
     let json = serde_json::to_string(&question).unwrap();
     assert_eq!(
         json,
-        r#"{"id":"loose-end:C1:start","kind":"LooseEnd","elements":["C1"],"at":{"x":1.5,"y":0.0},"consumers":0}"#
+        r#"{"id":"loose-end:C1:start","kind":{"key":"loose-end","end":"start"},"elements":["C1"],"at":{"x":1.5,"y":0.0},"consumers":0}"#
     );
     let reach: Reach = serde_json::from_str(&serde_json::to_string(&reach()).unwrap()).unwrap();
     assert_eq!(reach, self::reach());

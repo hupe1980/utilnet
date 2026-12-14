@@ -206,3 +206,26 @@ fn surveying_changes_no_answer() {
     let _ = net.survey(100.0);
     assert_eq!((net.connections(), net.check(), net.feeders()), before);
 }
+
+#[test]
+fn exact_stack_representatives_are_local_to_the_survey() {
+    let build = |reverse| {
+        let mut net = Network::new();
+        net.add(Element::line("L", "line", vec![c(0., 0.), c(10., 0.)])).unwrap();
+        let mut points =
+            [("z", "joint", 0.), ("a", "joint", -0.), ("b", "station", 0.), ("w", "joint", 9.9999)];
+        if reverse {
+            points.reverse();
+        }
+        for (id, kind, x) in points {
+            net.add(Element::point(id, Role::Device, kind, c(x, 0.))).unwrap();
+        }
+        let results = net.survey(12.);
+        assert_eq!(listed(&results[0]), [("a", Near::Point, 0.), ("b", Near::Point, 0.)]);
+        assert_eq!(results[1].nearest[0].id, "w");
+        let question = net.check().into_iter().find(|q| q.id == "several-candidates:L:start").unwrap();
+        assert_eq!(question.elements, ["L", "a", "b", "z"]);
+        results
+    };
+    assert_eq!(build(false), build(true));
+}

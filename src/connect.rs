@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::check::{Question, QuestionKind};
 use crate::geom::{Grid, along_segment, to_line, to_segment};
 use crate::index::{NONE, find};
-use crate::{Coord, Link, Network, Role, Shape};
+use crate::{Ambiguity, Coord, LineEnd, Link, Near, Nearest, Network, Role, Shape};
 
 /// How close two ends must be to touch: one millimetre, the precision of a drawing.
 pub const TOUCH: f64 = 0.001;
@@ -174,10 +174,12 @@ impl Reach {
 /// alter it.
 #[derive(Clone, Debug)]
 pub(crate) struct Inference {
+    pub(crate) adjacency: std::sync::OnceLock<Vec<Vec<usize>>>,
     /// Each element's position when sorted by id.
     pub(crate) rank: Vec<u32>,
     /// Inferred connections; never a recorded pair.
     pub(crate) links: Vec<Link>,
+    pub(crate) pairs: HashMap<(usize, usize), usize>,
     /// The line ends that could not be settled.
     pub(crate) questions: Vec<Question>,
     /// The sites: two to `CANDIDATES` points each, by id, ordered by their first member.
@@ -394,11 +396,37 @@ pub(crate) fn infer(net: &Network) -> Inference {
     for (i, e) in net.elements.iter().enumerate() {
         let Some([start, end]) = e.ends().filter(|_| e.role == Role::Line) else { continue };
         let recorded = net.recorded_ends(i, &recorded_partners[i]);
-        for (which, at, covered) in [("start", start, recorded[0]), ("end", end, recorded[1])] {
+        for (end, at, covered) in [(LineEnd::Start, start, recorded[0]), (LineEnd::End, end, recorded[1])] {
+            let which = end.as_str();
             if covered {
                 continue;
             }
-            let here = at_end(i, which == "end");
+            let here = at_end(i, end == LineEnd::End);
+            let question = |hits: &[(usize, f64)], near: Near| {
+                let reason = match near {
+                    Near::LineEnd => Ambiguity::TooManyEnds,
+                    Near::Point if hits.iter().any(|&(j, _)| crowd[j]) => Ambiguity::CrowdedSite,
+                    _ => Ambiguity::MultipleTargets,
+                };
+                let candidates: Vec<_> = hits
+                    .iter()
+                    .take(CANDIDATES)
+                    .map(|&(j, metres)| {
+                        let target = &net.elements[j];
+                        Nearest { id: target.id.clone(), kind: target.kind.clone(), near, metres }
+                    })
+                    .collect();
+                let elements = std::iter::once(e.id.clone())
+                    .chain(candidates.iter().map(|hit| hit.id.clone()))
+                    .collect();
+                Question {
+                    id: format!("several-candidates:{}:{which}", e.id),
+                    kind: QuestionKind::SeveralCandidates { end, reason, total: hits.len(), candidates },
+                    elements,
+                    at: Some(at),
+                    consumers: 0,
+                }
+            };
             // Every member of a site, each with its own distance.
             let mut join = |found: &mut Vec<(usize, usize, Evidence)>, members: Vec<usize>| {
                 for m in members.into_iter().filter(|&m| !net.apart.contains(&key(i, m))) {
@@ -421,10 +449,10 @@ pub(crate) fn infer(net: &Network) -> Inference {
             if !touching.is_empty() {
                 match (touching.len(), reach.sites) {
                     (1, None) => join(&mut found, vec![touching[0].0]),
-                    (_, None) => questions.push(question(net, i, which, at, &touching)),
+                    (_, None) => questions.push(question(&touching, Near::Point)),
                     _ => match gather(&touching) {
                         Some(members) => join(&mut found, members),
-                        None => questions.push(question(net, i, which, at, &touching)),
+                        None => questions.push(question(&touching, Near::Point)),
                     },
                 }
                 continue;
@@ -441,7 +469,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 .collect();
             if touching.len() > CANDIDATES {
                 by_distance(&mut touching);
-                questions.push(question(net, i, which, at, &touching));
+                questions.push(question(&touching, Near::LineEnd));
                 continue;
             }
             if !touching.is_empty() {
@@ -467,10 +495,10 @@ pub(crate) fn infer(net: &Network) -> Inference {
             if !near.is_empty() {
                 match (near.len(), reach.sites) {
                     (1, None) => join(&mut found, vec![near[0].0]),
-                    (_, None) => questions.push(question(net, i, which, at, &near)),
+                    (_, None) => questions.push(question(&near, Near::Point)),
                     _ => match gather(&near) {
                         Some(members) => join(&mut found, members),
-                        None => questions.push(question(net, i, which, at, &near)),
+                        None => questions.push(question(&near, Near::Point)),
                     },
                 }
                 continue;
@@ -487,13 +515,13 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 if !near.is_empty() {
                     let mut near: Vec<(usize, f64)> = near.into_iter().map(|(j, d, _)| (j, d)).collect();
                     by_distance(&mut near);
-                    questions.push(question(net, i, which, at, &near));
+                    questions.push(question(&near, Near::Line));
                     continue;
                 }
             }
             questions.push(Question {
                 id: format!("loose-end:{}:{which}", e.id),
-                kind: QuestionKind::LooseEnd,
+                kind: QuestionKind::LooseEnd { end },
                 elements: vec![e.id.clone()],
                 at: Some(at),
                 consumers: 0,
@@ -540,21 +568,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
             }
         }
     }
-    Inference { rank, links, questions, sites, site, along }
-}
-
-/// A question about a line end with several candidates, already sorted nearest first.
-fn question(net: &Network, i: usize, which: &str, at: Coord, sorted: &[(usize, f64)]) -> Question {
-    let id = &net.elements[i].id;
-    let mut elements = vec![id.clone()];
-    elements.extend(sorted.iter().take(CANDIDATES).map(|(j, _)| net.elements[*j].id.clone()));
-    Question {
-        id: format!("several-candidates:{id}:{which}"),
-        kind: QuestionKind::SeveralCandidates,
-        elements,
-        at: Some(at),
-        consumers: 0,
-    }
+    Inference { adjacency: Default::default(), rank, links, pairs: at, questions, sites, site, along }
 }
 
 impl Network {

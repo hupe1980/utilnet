@@ -42,6 +42,7 @@ fn tracing_equals_plain_searches() {
         for e in net.elements() {
             let id = e.id.as_str();
             let at = format!("seed {seed}, element {id}, plants {:?}", g.plants);
+            assert_eq!(net.elements_behind(id).unwrap(), graph.lost(id), "all behind {at}");
             let behind = graph.behind(id);
             assert_eq!(net.consumers_behind(id).unwrap(), behind, "P1 consumers behind, {at}");
             let count = behind.iter().map(|c| graph.weight_of(c)).fold(0u64, u64::saturating_add);
@@ -384,5 +385,65 @@ fn part_questions_equal_plain_searches() {
         };
         assert_eq!(asked(QuestionKind::NoSource), no_source, "P11 no-source, seed {seed}");
         assert_eq!(asked(QuestionKind::SeveralSources), several, "P11 several-sources, seed {seed}");
+    }
+}
+
+#[test]
+fn scores_match_enumerated_connections_and_questions() {
+    use utilnet::LineEnd::{End, Start};
+    for seed in seeds(DEFAULT_SEEDS / 3) {
+        let mut g = generate(seed);
+        g.apart.clear();
+        let mut net = natural(&g);
+        let mut yes = Vec::new();
+        let mut no = Vec::new();
+        let mut ends = Vec::new();
+        for (i, e) in g.elements.iter().enumerate() {
+            if e.role == Role::Line {
+                ends.extend([(e.id.as_str(), Start), (e.id.as_str(), End)]);
+            }
+            if e.role == Role::Container {
+                continue;
+            }
+            for other in g.elements.iter().skip(i + 1).take(2).filter(|e| e.role != Role::Container) {
+                let (a, b) = (e.id.as_str(), other.id.as_str());
+                let pair = (a.min(b), a.max(b));
+                if i % 2 == 0 { yes.push(pair) } else { no.push(pair) }
+            }
+        }
+        for policy in [&utilnet::Reach::new(), &g.reach] {
+            net.set_reach(policy.clone());
+            let actual = net.score(&yes, &no, &ends).unwrap();
+            let links = net.connections();
+            let mut expected = utilnet::InferenceScore {
+                ends: ends.len(),
+                missed: yes.len(),
+                negatives: no.len(),
+                ..Default::default()
+            };
+            for c in links {
+                let pair = (c.a.as_str(), c.b.as_str());
+                if matches!(c.basis, Basis::Recorded { .. }) {
+                    expected.recorded += 1;
+                    expected.missed -= usize::from(yes.contains(&pair));
+                    expected.negatives -= usize::from(no.contains(&pair));
+                } else if yes.contains(&pair) {
+                    expected.tp += 1;
+                    expected.missed -= 1;
+                } else if no.contains(&pair) {
+                    expected.fp += 1;
+                } else {
+                    expected.unknown += 1;
+                }
+            }
+            for q in net.check() {
+                match q.kind {
+                    QuestionKind::LooseEnd { .. } => expected.loose += 1,
+                    QuestionKind::SeveralCandidates { .. } => expected.ambiguous += 1,
+                    _ => {}
+                }
+            }
+            assert_eq!(actual, expected, "seed {seed}");
+        }
     }
 }

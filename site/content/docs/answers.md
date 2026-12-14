@@ -1,15 +1,14 @@
 +++
 title = "Answers"
-description = "How to answer utilnet's questions: link, separate, set open, accept. Answers are kept by stable id, saved and replayed after the next import."
+description = "Link or separate elements, open a switch or accept a finding. Compare saved evidence before replaying decisions after import."
 weight = 35
 
 [extra]
-search_title = "Answering questions: accept, separate, set open, and replay after a re-import"
+search_title = "Resolve and replay network review decisions"
 +++
 
-A question is answered when the next `check()` no longer asks it; every answer shows in the next read. There are four
-answers. Each is a call, each is kept in the network, and each can be listed for saving and
-replayed after the next import.
+Each decision takes effect on the next read. Save the IDs and evidence needed
+to review it after a new import.
 
 | Call | Says | Lists for saving |
 |---|---|---|
@@ -90,15 +89,43 @@ touches it.
 
 ## Saving and replaying
 
-Answers refer to ids from your data, never to positions, so they survive a re-import. Replay in this order:
+Save the full question before accepting it. A stable id identifies the issue even when
+a cabinet moves or the number of people affected changes. Save the network identity,
+reach policy and review context alongside the question. Rust callers can persist the
+question with the optional serde feature.
 
-1. add the elements, `set_reach`, `link` the recorded connections and `separate` the saved separations;
-2. `set_open` the saved switch states;
-3. `accept` the saved question ids.
+1. Restore the elements and reach, then apply recorded links and saved separations in decision order.
+   The latest link or separation wins for a pair.
+2. Restore switch states. Review intentional meshes first because their acceptance changes
+   the consumer count on other questions.
+3. Compare each saved question with `review`. Apply or withdraw an acceptance explicitly.
 
-The order within step 1 does not change the result. Reading in between does not either, but each read after a
-change works inference out again, so replay first and read after. A refused acceptance is the news: the question it
-answered is gone or has changed, so look again.
+```rust
+use utilnet::{Coord, Element, Network, Reach, Review, Role};
 
-Accepting and checking again is cheap: the questions are worked out once per state of the network. Replaying 22,000
-acceptances on a network of 484,000 elements and checking again takes a few milliseconds.
+let mut net = Network::new();
+net.add(Element::line("L", "cable", vec![Coord::new(0., 0.), Coord::new(10., 0.)]))?;
+for id in ["A", "B"] {
+    net.add(Element::point(id, Role::Device, "cabinet", Coord::new(11., 0.)))?;
+}
+net.set_reach(Reach::new().object("cabinet", 2.));
+let saved = net.check().into_iter().find(|q| q.key() == "several-candidates").unwrap();
+net.accept(&saved.id)?;
+assert_eq!(net.review(&saved), Review::Unchanged);
+net.add(Element::point("C", Role::Device, "cabinet", Coord::new(11., 0.)))?;
+assert_eq!(net.review(&saved), Review::Changed);
+assert!(net.reopen(&saved.id));
+# Ok::<(), utilnet::Error>(())
+```
+
+| Result | Meaning |
+|---|---|
+| `Unchanged` | All question fields match and the impact scope is complete |
+| `Changed` | At least one visible fact differs, even if the displayed text is identical |
+| `Incomplete` | Visible facts match but omitted targets or site members could differ |
+| `Absent` | The current network raises no question with that id |
+
+The comparison includes exact distances, location and weighted impact. It treats this one
+question as reopened while keeping other acceptances in effect. It never changes an answer.
+Unchanged describes only the reported facts. Different network histories can yield the
+same question. An id alone cannot establish that the facts still match.
