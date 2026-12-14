@@ -20,7 +20,7 @@ serde = { version = "1.0.200", default-features = false, features = ["derive", "
 serde_json = "1"
 
 [features]
-## `Serialize` and `Deserialize` for elements, connections, reach, questions and feeders.
+## Serialize model data and borrowed views. Deserialize owned data.
 serde = ["dep:serde"]
 
 [package.metadata.docs.rs]
@@ -34,4 +34,4 @@ missing_docs = "warn"
 members = ["python"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"

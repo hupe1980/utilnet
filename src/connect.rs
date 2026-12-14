@@ -25,6 +25,7 @@ const MAX_REACH: f64 = 3e8;
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", serde(tag = "basis", rename_all = "kebab-case", deny_unknown_fields))]
 pub enum Basis {
     /// The source data or an answer state it, set with [`link`](Network::link) or [`link_by`](Network::link_by).
     Recorded {
@@ -58,23 +59,58 @@ impl Basis {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", serde(tag = "evidence", rename_all = "kebab-case", deny_unknown_fields))]
 pub enum Evidence {
     /// The end of a line lies within [`TOUCH`] of exactly one point, of a point of a [site](Reach::sites), or of
     /// other lines' ends.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "no_evidence_fields"))]
     Touch,
     /// A point of a kind lines [pass through](Reach::through) lies within [`TOUCH`] of the line, away from its ends.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "no_evidence_fields"))]
     OnLine,
     /// The end of a line stops within reach of exactly one object, or of a [site](Reach::sites): then each of its
     /// points beyond [`TOUCH`] carries its own distance.
     NearObject {
         /// How far away, in metres.
+        #[cfg_attr(feature = "serde", serde(with = "distance"))]
         metres: f64,
     },
     /// The end of a line stops within reach of exactly one other line.
     NearLine {
         /// How far away, in metres.
+        #[cfg_attr(feature = "serde", serde(with = "distance"))]
         metres: f64,
     },
+}
+
+#[cfg(feature = "serde")]
+mod distance {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    fn checked(m: f64) -> Result<f64, &'static str> {
+        (0.0..=super::MAX_REACH)
+            .contains(&m)
+            .then_some(m)
+            .ok_or("proximity distance outside the coordinate range")
+    }
+
+    pub(super) fn serialize<S: Serializer>(m: &f64, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_f64(checked(*m).map_err(serde::ser::Error::custom)?)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+        checked(f64::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
+// Internally tagged unit variants otherwise discard extra fields, even with
+// deny_unknown_fields. In particular, inferred evidence must never accept `by`.
+#[cfg(feature = "serde")]
+fn no_evidence_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    Empty::deserialize(d).map(|_| ())
 }
 
 /// How the network infers connections from the drawing: set it with [`Network::set_reach`].
@@ -174,6 +210,8 @@ impl Reach {
 /// alter it.
 #[derive(Clone, Debug)]
 pub(crate) struct Inference {
+    /// Offsets into recorded followed by inferred links, ordered by endpoint ids.
+    pub(crate) connection_order: std::sync::OnceLock<Vec<usize>>,
     pub(crate) adjacency: std::sync::OnceLock<Vec<Vec<usize>>>,
     /// Each element's position when sorted by id.
     pub(crate) rank: Vec<u32>,
@@ -568,7 +606,17 @@ pub(crate) fn infer(net: &Network) -> Inference {
             }
         }
     }
-    Inference { adjacency: Default::default(), rank, links, pairs: at, questions, sites, site, along }
+    Inference {
+        connection_order: Default::default(),
+        adjacency: Default::default(),
+        rank,
+        links,
+        pairs: at,
+        questions,
+        sites,
+        site,
+        along,
+    }
 }
 
 impl Network {

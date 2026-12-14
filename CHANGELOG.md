@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0 (2026-12-14)
+
+### Breaking changes
+
+- Serde uses flat `basis` and `evidence` tags on connections, with kebab-case
+  values. For example, replace `{"Inferred":{"NearLine":{"metres":1.5}}}`
+  with `{"basis":"inferred","evidence":"near-line","metres":1.5}`.
+- Python `Hop.basis` now distinguishes `recorded` from `inferred`. Read the
+  inference kind from `Hop.evidence`, which is `None` for recorded links.
+- Proximity evidence now rejects negative, nonfinite and out-of-range metres
+  during serialization and deserialization.
+
+### Added
+
+- Serialize borrowed Rust path hops and connection views directly.
+- Count connections with `connection_count()`. Rust can borrow rows with
+  `iter_connections()` or `connection_window(offset, limit)`. Python accepts
+  `connections(offset=0, limit=20)`. Repeated pages reuse endpoint ordering.
+
+### Store verification
+
+- Check backdated links across a scheduled removal and reinsertion. Future
+  probes use the next revision and accept any `UnknownVersion` payload.
+
 ## 0.7.0 (2026-12-14)
 
 ### Breaking changes

@@ -6,7 +6,6 @@ template = "section.html"
 page_template = "page.html"
 +++
 
-Try [Python](@/docs/python.md) or [records and schematics](@/docs/records.md).
-Start with [Getting started](@/docs/getting-started.md) for code, or [How it works](@/docs/how-it-works.md) for the
-model behind it. Every term is in the [glossary](@/docs/glossary.md), every type in the
-[API reference](https://docs.rs/utilnet).
+Build your first network in [Rust](@/docs/getting-started.md) or [Python](@/docs/python.md).
+See [how it works](@/docs/how-it-works.md) for the model and the
+[API reference](https://docs.rs/utilnet) for Rust types and methods.

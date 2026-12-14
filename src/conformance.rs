@@ -71,12 +71,14 @@ impl Case {
     }
     /// The next operation. A failed comparison leaves this operation pending.
     pub fn request(&self) -> Option<Request<'_>> {
+        // Successful bindings leave room for one future revision, even with gaps.
+        let future = || self.versions.last().unwrap() + 1;
         Some(match self.steps.get(self.cursor)? {
             Step::Head => Request::Head,
             Step::Apply(day, k, batch, _) => Request::Apply(batch, *day, self.versions[*k]),
             Step::At(day, k, _) => Request::At(*day, self.versions[*k]),
-            Step::FutureRead => Request::At(0, Version::MAX),
-            Step::FutureWrite(batch) => Request::Apply(batch, 0, Version::MAX),
+            Step::FutureRead => Request::At(0, future()),
+            Step::FutureWrite(batch) => Request::Apply(batch, 0, future()),
         })
     }
 
@@ -127,7 +129,7 @@ impl Case {
             {
                 None
             }
-            (Step::FutureRead | Step::FutureWrite(_), Err(StoreError::UnknownVersion(Version::MAX))) => None,
+            (Step::FutureRead | Step::FutureWrite(_), Err(StoreError::UnknownVersion(_))) => None,
             (step, actual) => {
                 let expected = match step {
                     Step::Head => "unchanged head".to_owned(),
@@ -207,7 +209,7 @@ fn difference(expected: &Network, mut actual: Network) -> Option<String> {
         return Some(format!("element {:?} {field}", e.id));
     }
     actual.set_reach(expected.reach().clone());
-    if expected.connections() != actual.connections() {
+    if expected.iter_connections().ne(actual.iter_connections()) {
         return Some("connection pair or basis".into());
     }
     if !actual.accepted().is_empty() {
@@ -260,6 +262,9 @@ fn read(day: Day, version: usize, elements: &[&Element], links: &[(&str, &str)])
 }
 
 /// Named portable cases. Every invocation starts with empty version bindings.
+///
+/// Future reads and writes probe one past the last returned version. The suite
+/// checks the [StoreError::UnknownVersion] variant and ignores its payload.
 pub fn cases() -> Vec<Case> {
     let point = |id: &str, kind: &str| Element::point(id, Role::Device, kind, Coord::new(0., 0.));
     let old = point("A", "old");
@@ -407,6 +412,21 @@ pub fn cases() -> Vec<Case> {
                 read(0, 1, &[&a, &cable], &[("A", "L")]),
                 write(1, 1, vec![Unlink("A".into(), "L".into())]),
                 Step::At(1, 2, Box::new(inferred)),
+            ],
+        ),
+        scenario(
+            "link-ended-by-later-removal",
+            vec![
+                both(),
+                write(8, 1, vec![Remove("A".into())]),
+                write(5, 2, vec![link()]),
+                read(6, 2, ab, &[]),
+                read(6, 3, ab, linked),
+                read(8, 3, &[&b], &[]),
+                read(9, 3, &[&b], &[]),
+                // A join against visible elements can hide a link that never expired.
+                write(10, 3, vec![Put(a.clone())]),
+                read(10, 4, ab, &[]),
             ],
         ),
         scenario(

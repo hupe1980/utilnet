@@ -6,8 +6,7 @@ rust-version = "1.85"
 description = "Typed Python bindings for utilnet utility network topology and tracing"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/hupe1980/utilnet"
-# The PyPI description (`readme` is dynamic in pyproject.toml: a static one would resolve to
-# the crate's README.md when a wheel is built from the sdist).
+# PyPI uses the Python README.
 readme = "README.md"
 publish = false
 include = ["/src", "/utilnet/*.py", "/utilnet/*.pyi", "/utilnet/py.typed", "/tests/*.py", "/licenses", "/pyproject.toml", "/README.md"]

@@ -1,15 +1,14 @@
 +++
 title = "Connections and evidence"
-description = "Learn how line ends, sites and joints connect. Set distance limits by feature type and inspect the evidence behind each connection."
+description = "Check GIS connections, set snapping distances by feature type and export recorded or inferred links as JSON."
 weight = 20
 
 [extra]
 search_title = "GIS connectivity rules and connection evidence"
 +++
 
-GIS exports seldom say what is joined to what. A cable is drawn ending at a cabinet, near a station's wall, on top of
-another cable's end, or through a joint. utilnet joins what the drawing shows and records, for every connection, how it
-is known. Inferred connections follow every change at once: there is no step to run again.
+A recorded link takes priority over geometry. For other connections, utilnet checks the drawing
+and reports the evidence. Inference updates automatically when the network changes.
 
 ## The basis of a connection
 
@@ -30,6 +29,40 @@ fn describe(basis: &Basis) -> String {
 ```
 
 `net.connections()` lists them all, sorted by id; `net.neighbours(id)` gives one element's, each with its basis.
+
+## Browse connections
+
+Read the total with `connection_count()`. Use `iter_connections()` for a full
+export or `connection_window(offset, limit)` to jump to a page. Both borrow ids
+and evidence. A page beyond the end is empty.
+
+```rust
+use utilnet::Network;
+
+fn show_page(net: &Network, offset: usize) {
+    for pair in net.connection_window(offset, 20) {
+        println!("{} — {} ({:?})", pair.a, pair.b, pair.basis);
+    }
+}
+```
+
+## Connection JSON
+
+Enable the Rust `serde` feature. A `Connection` or borrowed `ConnectionRef` uses ordered endpoints `a` and `b`.
+A borrowed `Hop` from `path_to_source_with_basis` serializes in travel order with
+`from` and `to`. Both put the basis fields beside the endpoints.
+
+```json
+[
+  {"a":"A","b":"B","basis":"recorded","by":"survey"},
+  {"a":"B","b":"C","basis":"inferred","evidence":"near-object","metres":1.5}
+]
+```
+
+Serialize a `Basis` alone to omit endpoints. An `Evidence` alone starts with
+`evidence`. The values `touch` and `on-line` carry no distance. Both
+`near-object` and `near-line` require finite `metres` from 0 to 300,000,000 inclusive. A recorded connection without
+attribution emits `"by":null`. Recorded attribution and inferred evidence cannot appear together.
 
 ## How a line end is joined
 

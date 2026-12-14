@@ -4,7 +4,7 @@ Trace utility networks from projected GIS coordinates with a Rust core and a typ
 Install with CPython 3.11 or newer.
 
 ```sh
-python -m pip install "utilnet>=0.7,<0.8"
+python -m pip install utilnet
 ```
 
 ```python
@@ -14,11 +14,12 @@ net = Network()
 net.add(Element.point("S", "source", "station", (0, 0)))
 net.add(Element.line("L", "cable", [(0, 0), (12, 0)]))
 assert net.path_to_source("L") == ["L", "S"]
+hop = net.basis("L", "S")
+assert hop and (hop.basis, hop.evidence) == ("inferred", "touch")
 ```
 
-Use projected coordinates in metres and lowercase role names. Call
-`net.path_to_source_with_basis("L")` for the evidence behind each hop.
-Use `net.check(limit=10)` to review the highest-priority questions.
+Use projected coordinates in metres. Call `net.check(limit=10)` for the highest-priority
+questions or `net.connections(limit=20)` for the first 20 pairs in ID order.
 
 [Python examples](https://hupe1980.github.io/utilnet/docs/python/) ·
 [Historical records](https://hupe1980.github.io/utilnet/docs/records/) ·

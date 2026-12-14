@@ -48,12 +48,14 @@ impl Network {
 
 /// One step toward the chosen source. The evidence belongs to the current network.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Hop<'a> {
     /// Nearer the starting element.
     pub from: &'a str,
     /// Nearer the source.
     pub to: &'a str,
     /// Recorded attribution or inference evidence.
+    #[cfg_attr(feature = "serde", serde(flatten))]
     pub basis: &'a crate::Basis,
 }
 

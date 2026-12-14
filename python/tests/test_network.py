@@ -19,7 +19,8 @@ def test_trace() -> None:
     assert n.feeders()[0].complete
     assert n.path_to_source("H") == ["H", "L", "S"]
     hops = n.path_to_source_with_basis("H")
-    assert hops and [(h.basis, h.metres) for h in hops] == [("touch", None), ("near-object", 1)]
+    assert hops and all(h.basis == "inferred" and h.by is None for h in hops)
+    assert [(h.evidence, h.metres) for h in hops] == [("touch", None), ("near-object", 1)]
     assert n.elements_behind("L") == ["H", "L"]
     assert n.consumers_behind("L") == ["H"]
     assert n.count_behind("L") == 4
@@ -29,6 +30,18 @@ def test_trace() -> None:
     assert hop and hop.by == "field"
     with pytest.raises(Error):
         n.sources_of("unknown")
+
+
+def test_line_evidence() -> None:
+    n = Network()
+    n.add(Element.line("main", "cable", [(0, 0), (12, 0)]))
+    n.add(Element.line("branch", "cable", [(8, 1), (8, 10)]))
+    n.add(Element.point("J", "device", "joint", (4, 0)))
+    n.set_reach(lines=2, through=["joint"])
+    on = n.basis("main", "J")
+    near = n.basis("branch", "main")
+    assert on and (on.basis, on.evidence, on.metres) == ("inferred", "on-line", None)
+    assert near and (near.basis, near.evidence, near.metres) == ("inferred", "near-line", 1)
 
 
 def test_record() -> None:
@@ -116,10 +129,10 @@ def test_revisit_evidence() -> None:
         net.separate("L", str(i))
     assert net.review(current) == "absent"
     [hop] = net.neighbours("L")
-    assert (hop.origin, hop.target, hop.basis, hop.metres) == ("L", "0", "near-object", 1)
+    assert (hop.origin, hop.target, hop.evidence, hop.metres) == ("L", "0", "near-object", 1)
     net.link("0", "L", by="survey")
     [hop] = net.neighbours("L")
-    assert (hop.basis, hop.by) == ("recorded", "survey")
+    assert (hop.basis, hop.evidence, hop.by) == ("recorded", None, "survey")
     with pytest.raises(Error):
         net.neighbours("missing")
 
@@ -158,3 +171,25 @@ def test_score() -> None:
     net.separate("L", "secret")
     with pytest.raises(Error, match="before accepting"):
         net.score(labels, [])
+
+
+def test_connection_windows() -> None:
+    n = Network()
+    assert n.connection_count() == 0 and n.connections() == []
+    for i, name in enumerate(["Z", "C", "A", "B"]):
+        n.add(Element.point(name, "device", "joint", (i, 0)))
+    for name in ["C", "B", "A"]:
+        n.link("Z", name, by=name)
+    assert n.connection_count() == 3
+    page = n.connections(limit=2) + n.connections(offset=2)
+    assert [(h.origin, h.target, h.by) for h in page] == [(x, "Z", x) for x in "ABC"]
+    assert n.connections(limit=0) == []
+    assert n.connections(offset=2**31 - 1) == []
+    assert len(n.connections(offset=1, limit=2**31 - 1)) == 2
+    with pytest.raises(OverflowError):
+        n.connections(offset=-1)
+    with pytest.raises(OverflowError):
+        n.connections(limit=-1)
+    n.separate("Z", "C")
+    assert n.connection_count() == 2
+    assert [h.origin for h in n.connections()] == ["A", "B"]

@@ -109,20 +109,28 @@ async fn verify_cases() -> Result<(), Failure> {
 Use `case.request()` and `case.check(reply)` for finer control. A mismatch keeps the
 request pending. Avoid repeating a write until you know whether it committed.
 
-## Test a real database
+For future reads and writes the suite asks for one past the last returned
+revision. Return `StoreError::UnknownVersion`. The suite checks the error kind
+and that a refused write leaves the head unchanged. An adapter may report
+its own revision number in the error.
 
-Run `just postgres` with Docker and OpenSSL. The test starts an isolated PostgreSQL 17
-container, runs every case against an independent journal and checks two simultaneous
-writers, rollback and visibility after reconnect. The server is removed on exit.
-The journal replays a small history for each write and read. It is an executable reference
-for adapters and has its own dependency graph outside the library.
+## When does a backdated link end?
 
-The gap fixture puts A on day 2, removes it on 6 and restores it on 10. A later correction
-on day 4 must leave A absent on day 6. Another edit on day 8 must leave the scheduled
-day-10 value intact. Keep deletions in the history even when no object is visible.
-Store checks concern accepted batches. Test proposal permissions and admission separately.
+A link expires when either endpoint is removed. Suppose A and B exist, and
+you schedule removal of A on day 8. You then record a link starting on day 5.
 
-Try `cargo run --release --example history` for in-memory timings on invented data.
+| Snapshot after the correction | Visible state |
+|---|---|
+| Day 4 | A and B, unlinked |
+| Day 6 | A and B, linked |
+| Day 8 | B alone |
+| Day 10, after restoring A | A and B, unlinked |
+
+Keep the deletion boundary even when a query hides missing endpoints.
+Otherwise restoring A can bring the expired link back.
+
+Run `just postgres` with Docker and OpenSSL to test an isolated PostgreSQL 17
+journal, including concurrent writes, rollback and visibility after reconnect.
 
 ## Schematics
 

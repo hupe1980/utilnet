@@ -2,7 +2,9 @@
 
 > utilnet builds utility network topology from projected GIS geometry in Rust and Python. It traces supply paths, explains connections and flags unresolved line ends.
 
-Install with `cargo add utilnet@0.7` or `python -m pip install "utilnet>=0.7,<0.8"`. Coordinates are in metres. Recorded connections take priority over inferred connections.
+Install with `cargo add utilnet` or `python -m pip install utilnet`. Coordinates are in metres. Recorded connections take priority over inferred connections.
+
+Use `connection_count()` for totals, `basis` for provenance and `path_to_source_with_basis` to explain a supply path.
 
 ## Docs
 

@@ -4,13 +4,13 @@ description = "Build and trace networks, inspect connection evidence and read ea
 weight = 12
 
 [extra]
-search_title = "Python utility network tracing and GIS connectivity"
+search_title = "Utility network tracing and GIS connectivity in Python"
 +++
 
 Install with CPython 3.11 or newer.
 
 ```sh
-python -m pip install "utilnet>=0.7,<0.8"
+python -m pip install utilnet
 ```
 
 Coordinates are projected metres. Use lowercase roles. A station one metre away
@@ -25,12 +25,22 @@ net.add(Element.line("L", "cable", [(1, 0), (12, 0)]))
 net.add(Element.point("H", "consumer", "house", (12, 0), weight=4))
 assert net.survey(2)[0].nearest[0].metres == 1
 net.set_reach({"station": 2})
+assert net.connection_count() == 2
+page = net.connections(offset=1, limit=20)
+assert [(h.origin, h.target) for h in page] == [("L", "S")]
 path = net.path_to_source_with_basis("H")
-assert path and [(h.basis, h.metres) for h in path] == [("touch", None), ("near-object", 1)]
+assert path and [(h.evidence, h.metres) for h in path] == [("touch", None), ("near-object", 1)]
 assert net.elements_behind("L") == ["H", "L"]
 assert net.count_behind("L") == 4
 assert net.schematic(["L"])["H"] == (12, 0)
 ```
+
+Each hop has a `basis` of `recorded` or `inferred`. Recorded hops have optional
+`by` attribution. Inferred hops carry `evidence` and, for proximity, `metres`.
+
+Call `net.connections()` for every pair. Use nonnegative keyword arguments
+`offset` and `limit` to build just the hops on screen. Offsets start at zero.
+After a topology edit, restart at zero because pairs may have moved.
 
 Use `net.check()` for questions in review order. Each has an id, a message, the
 elements concerned and a consumer count. Record a decision with `link(a, b, by="survey")`,

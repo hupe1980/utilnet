@@ -53,6 +53,7 @@
 //! # Feature flags
 //!
 //! - `serde`: `Serialize` and `Deserialize` for model data and edits. Roles use lowercase wire names.
+//!   [Connection] and [Hop] serialize with flat `basis` and `evidence` tags. Borrowed hops are output only.
 
 #![doc(
     html_logo_url = "https://hupe1980.github.io/utilnet/favicon.svg",
@@ -282,7 +283,21 @@ pub struct Connection {
     /// The other.
     pub b: String,
     /// How the connection is known.
+    #[cfg_attr(feature = "serde", serde(flatten))]
     pub basis: Basis,
+}
+
+/// A borrowed [Connection] in the same id order and with the same serialized fields.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct ConnectionRef<'a> {
+    /// The smaller id.
+    pub a: &'a str,
+    /// The larger id.
+    pub b: &'a str,
+    /// Recorded attribution or inference evidence.
+    #[cfg_attr(feature = "serde", serde(flatten))]
+    pub basis: &'a Basis,
 }
 
 /// What the network refuses.
@@ -533,18 +548,65 @@ impl Network {
         }
     }
 
+    /// Number of recorded and inferred connections. Constant time after inference, without sorting.
+    pub fn connection_count(&self) -> usize {
+        self.links.len() + self.inference().links.len()
+    }
+
+    /// Borrow connections in endpoint id order. The first traversal sorts one index per
+    /// connection. Later traversals reuse that order until the topology changes.
+    /// For direct access to a page, use [Self::connection_window].
+    pub fn iter_connections(&self) -> impl ExactSizeIterator<Item = ConnectionRef<'_>> + DoubleEndedIterator {
+        self.connection_window(0, usize::MAX)
+    }
+
+    /// Borrow up to `limit` connections starting at zero-based `offset`.
+    /// An empty window skips sorting. Once ordered, seeking to any offset is constant time.
+    pub fn connection_window(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> impl ExactSizeIterator<Item = ConnectionRef<'_>> + DoubleEndedIterator {
+        let count = if limit == 0 { 0 } else { self.connection_count() };
+        let window = if offset >= count {
+            &[][..]
+        } else {
+            &self.connection_order()[offset..offset.saturating_add(limit).min(count)]
+        };
+        window.iter().map(|&i| {
+            let (a, b, basis) = self.ordered_link(self.inference(), i);
+            ConnectionRef { a: &self.elements[a].id, b: &self.elements[b].id, basis }
+        })
+    }
+
+    fn ordered_link<'a>(&'a self, inferred: &'a Inference, i: usize) -> (usize, usize, &'a Basis) {
+        let link = if i < self.links.len() { &self.links[i] } else { &inferred.links[i - self.links.len()] };
+        if inferred.rank[link.a] < inferred.rank[link.b] {
+            (link.a, link.b, &link.basis)
+        } else {
+            (link.b, link.a, &link.basis)
+        }
+    }
+
+    fn connection_order(&self) -> &[usize] {
+        let inferred = self.inference();
+        let rank = &inferred.rank;
+        inferred.connection_order.get_or_init(|| {
+            let mut offsets: Vec<_> = (0..self.connection_count()).collect();
+            offsets.sort_unstable_by_key(|&i| {
+                let (a, b, _) = self.ordered_link(inferred, i);
+                (rank[a], rank[b])
+            });
+            offsets
+        })
+    }
+
     /// Every connection, recorded and inferred, sorted by the ids of its two elements.
+    /// Use [Self::iter_connections] to borrow the same rows.
     pub fn connections(&self) -> Vec<Connection> {
-        let mut out: Vec<Connection> = self
-            .all_links()
-            .map(|l| {
-                let (a, b) = (&self.elements[l.a].id, &self.elements[l.b].id);
-                let (a, b) = if a <= b { (a, b) } else { (b, a) };
-                Connection { a: a.clone(), b: b.clone(), basis: l.basis.clone() }
-            })
-            .collect();
-        out.sort_by(|x, y| (&x.a, &x.b).cmp(&(&y.a, &y.b)));
-        out
+        self.iter_connections()
+            .map(|c| Connection { a: c.a.to_owned(), b: c.b.to_owned(), basis: c.basis.clone() })
+            .collect()
     }
 
     /// The sites: points within the [site distance](Reach::sites) of each other, two to [`CANDIDATES`] each, members
@@ -664,6 +726,50 @@ fn finite(c: Coord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_order_follows_swaps_and_clones() {
+        let mut n = Network::new();
+        for (i, id) in ["Z", "C", "A", "B"].iter().enumerate() {
+            n.add(Element::point(*id, Role::Device, "joint", Coord::new(i as f64, 0.))).unwrap();
+        }
+        n.link("Z", "C").unwrap();
+        n.link("B", "Z").unwrap();
+        n.link("A", "Z").unwrap();
+        n.add(Element::line("L", "line", vec![Coord::new(0., 0.), Coord::new(0., 10.)])).unwrap();
+        assert_eq!(n.connection_window(0, 0).len(), 0);
+        assert!(n.inference.get().is_none());
+        assert_eq!(n.connection_count(), 4);
+        assert_eq!(n.connection_window(usize::MAX, usize::MAX).len(), 0);
+        assert!(n.inference().connection_order.get().is_none());
+        let keys = |net: &Network| {
+            net.iter_connections().map(|c| (c.a.to_owned(), c.b.to_owned())).collect::<Vec<_>>()
+        };
+        let original = keys(&n);
+        assert_eq!(original, ["A", "B", "C", "L"].map(|a| (a.to_string(), "Z".to_string())));
+        assert_eq!(n.iter_connections().rev().map(|c| c.a).collect::<Vec<_>>(), ["L", "C", "B", "A"]);
+        for offset in 0..=5 {
+            for limit in [0, 1, 2, 4, usize::MAX] {
+                let rows = n.connection_window(offset, limit);
+                let expected = original.iter().skip(offset).take(limit);
+                assert_eq!(rows.len(), expected.len());
+                assert!(rows.map(|c| (c.a, c.b)).eq(expected.map(|(a, b)| (a.as_str(), b.as_str()))));
+            }
+        }
+        let saved = n.clone();
+        n.set_open("B", true).unwrap();
+        assert!(n.inference().connection_order.get().is_some());
+        n.separate("Z", "C").unwrap();
+        assert_eq!(n.iter_connections().map(|c| c.a).collect::<Vec<_>>(), ["A", "B", "L"]);
+        n.link_by("Z", "L", "survey").unwrap();
+        assert_eq!(
+            n.iter_connections().next_back().unwrap().basis,
+            &Basis::Recorded { by: Some("survey".into()) }
+        );
+        assert_eq!(keys(&saved), original);
+        assert_eq!(saved.iter_connections().next_back().unwrap().basis, &Basis::Inferred(Evidence::Touch));
+        assert!(n.cache.get().is_none() && n.inference().adjacency.get().is_none());
+    }
 
     #[test]
     fn local_evidence_follows_edits_without_building_traces() {

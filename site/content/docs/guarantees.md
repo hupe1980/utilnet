@@ -47,6 +47,12 @@ Inference, tracing and questions are worked out on the first read after a change
 | `set_open` | kept | again |
 | `accept`, `reopen`, `place` | kept | kept |
 
+After inference, `connection_count()` takes constant time. The first nonempty
+connection window sorts one index per connection by endpoint rank. For E pairs
+this costs O(E log E) time and retains one machine word per pair. Subsequent
+pages jump straight to the offset and visit only the rows returned. Switch
+changes preserve the order. The owned `connections()` call copies all rows.
+
 The first `neighbours` call builds sorted adjacency from recorded and inferred links.
 Later calls look up just the incident pairs. Tracing and schematic layout reuse this
 adjacency. Switch changes preserve it. Review finds a saved question by id and compares

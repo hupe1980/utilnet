@@ -60,8 +60,17 @@ fn main() -> Result<(), utilnet::Error> {
     let start = Instant::now();
     // Inference runs on the first read after a change.
     net.set_reach(Reach::new().object("cabinet", 1.0).lines(0.5));
-    let connections = net.connections().len();
+    let connections = net.connection_count();
     let connected = start.elapsed();
+
+    let start = Instant::now();
+    let rows = net.iter_connections().len();
+    let ordered = start.elapsed();
+    assert_eq!(rows, connections);
+    let start = Instant::now();
+    let page_size = std::hint::black_box(net.connection_window(rows / 2, 20).collect::<Vec<_>>()).len();
+    let paged = start.elapsed();
+    assert_eq!(page_size, (rows - rows / 2).min(20));
 
     let start = Instant::now();
     let questions = net.check();
@@ -90,6 +99,7 @@ fn main() -> Result<(), utilnet::Error> {
     let traced = start.elapsed();
 
     println!("{} elements, {connections} connections", net.elements().count());
+    println!("ordered in {ordered:?}, borrowed {} middle rows in {paged:?}", page_size);
     println!(
         "built in {built:?}, connected in {connected:?}, checked in {checked:?} ({} questions)",
         questions.len()

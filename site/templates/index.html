@@ -49,15 +49,15 @@
     <div class="hero-text">
     <p class="eyebrow">Rust and Python · any utility · MIT or Apache-2.0</p>
     <h1>Utility network topology <span class="accent">from GIS data</span></h1>
-    <p class="lede">Trace a customer back to its source, find who loses supply after a cut and see the evidence for every connection. utilnet flags ambiguous line ends for review.</p>
+    <p class="lede">utilnet connects points and lines from GIS exports. Trace a customer to its source, check ambiguous connections and see who loses supply after a cut.</p>
     <div class="cta">
       <a class="btn btn-primary" href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
       <a class="btn" href="{{ get_url(path='@/docs/questions.md') }}">Review connections</a>
       <a class="btn" href="{{ get_url(path='@/docs/python.md') }}">Python</a>
       <a class="btn" href="{{ config.extra.repository }}">GitHub</a>
     </div>
-    <pre class="install"><code>cargo add utilnet@0.7</code></pre>
-    <pre class="install"><code>python -m pip install "utilnet&gt;=0.7,&lt;0.8"</code></pre>
+    <pre class="install"><code>cargo add utilnet</code></pre>
+    <pre class="install"><code>python -m pip install utilnet</code></pre>
     </div>
     <figure class="street" aria-labelledby="street-caption">
       <figcaption id="street-caption"><strong>One street, two stations.</strong> An open switch splits the street into two feeders.</figcaption>
@@ -84,8 +84,8 @@
 
   <div class="split">
     <section>
-      <h2 id="connect">Infer and ask</h2>
-      <p>Add what the export holds, infer the rest, and see what is left open.</p>
+      <h2 id="connect">Check GIS connectivity</h2>
+      <p>Set a reach for each kind of object and review unresolved line ends.</p>
 {{ load_data(path="includes/snippet-connect.md", format="plain") | markdown | safe }}
     </section>
     <section>
@@ -106,7 +106,7 @@
   </section>
 
   <section aria-labelledby="faq" class="faq">
-    <h2 id="faq">Questions</h2>
+    <h2 id="faq">Frequently asked questions</h2>
     {% for item in section.extra.faq %}
     <details><summary>{{ item.q }}</summary><p>{{ item.a }}</p></details>
     {% endfor %}

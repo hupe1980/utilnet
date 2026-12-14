@@ -8,7 +8,7 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::point("K1", Role::Device, "cabinet", Coord::new(60.0, 0.4)))?;
     net.add(Element::point("K2", Role::Device, "cabinet", Coord::new(60.0, -0.6)))?;
 
-    // A cable stops at a station's wall, and a metre from a cabinet.
+    // Both cabinets are within one metre of the cable end.
     net.set_reach(Reach::new().object("station", 2.0).object("cabinet", 1.0));
 
     for question in net.check() {

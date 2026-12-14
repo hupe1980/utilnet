@@ -71,12 +71,28 @@ fn drive(name: &str, mutant: &str) -> Result<(), String> {
     let mut case = cases().into_iter().find(|c| c.name() == name).unwrap();
     let mut book = MemoryStore::new();
     let mut partial = false;
-    let decode = |v| if v == u64::MAX { v } else { v / 7 };
     while let Some(request) = case.request() {
+        let future = book.head().unwrap() * 7 + 1;
         let result = match request {
             Request::Head => book.head().map(|v| Reply::Version(v * 7)),
+            Request::Apply(_, _, base) if base % 7 != 0 => {
+                assert_eq!(base, future);
+                Err(if mutant == "future-write" {
+                    StoreError::Empty
+                } else {
+                    StoreError::UnknownVersion(base / 7 + 1)
+                })
+            }
+            Request::At(_, known) if known % 7 != 0 => {
+                assert_eq!(known, future);
+                Err(if mutant == "future-read" {
+                    StoreError::Backend("private".into())
+                } else {
+                    StoreError::UnknownVersion(known / 7 + 1)
+                })
+            }
             Request::Apply(batch, day, base) => {
-                let r = book.apply(batch, day, decode(base));
+                let r = book.apply(batch, day, base / 7);
                 if mutant == "ignore" && matches!(r, Err(StoreError::Conflict(_))) {
                     Ok(Reply::Version(book.head().unwrap() * 7 + 7))
                 } else {
@@ -87,7 +103,7 @@ fn drive(name: &str, mutant: &str) -> Result<(), String> {
             Request::At(day, known) => {
                 let day = if mutant == "gap" && day == 6 && known == 35 { 5 } else { day };
                 let day = if mutant == "erase" && day == 20 && known == 21 { 19 } else { day };
-                book.at(day, decode(known)).map(|mut n| {
+                book.at(day, known / 7).map(|mut n| {
                     if name == "link-life" && day == 6 && known == 14 {
                         assert_eq!(n.path_to_source("B").unwrap(), Some(vec!["B", "A"]));
                         assert_eq!(n.basis("B", "A").unwrap(), Some(&utilnet::Basis::Recorded { by: None }));
@@ -102,6 +118,9 @@ fn drive(name: &str, mutant: &str) -> Result<(), String> {
                     }
                     if mutant == "apart" && n.element("B").is_some() && n.connections().is_empty() {
                         n.separate("A", "B").unwrap();
+                    }
+                    if mutant == "resurrect" && day == 10 {
+                        n.link("A", "B").unwrap();
                     }
                     if mutant == "key" && n.connections().len() == 2 {
                         n.separate("a", "b|c").unwrap();
@@ -130,8 +149,12 @@ fn portable_cases_reject_mutants() {
         ("key", "key", "pair"),
         ("stale", "ignore", "Conflict"),
         ("rejection", "partial", "open"),
+        ("rejection", "future-read", "UnknownVersion"),
+        ("rejection", "future-write", "UnknownVersion"),
+        ("link-ended-by-later-removal", "resurrect", "pair"),
     ] {
         let error = drive(name, defect).unwrap_err();
+        assert!(!error.contains("private"));
         assert!(error.starts_with(&format!("{name} step ")) && error.contains(field), "{error}");
     }
 }
@@ -284,4 +307,87 @@ fn all_failures_are_reported() {
     .unwrap_err();
     assert_eq!(calls, conformance::cases().len());
     assert_eq!(failures.iter().map(|f| f.case).collect::<Vec<_>>(), ["scheduled", "key"]);
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn flat_connection_evidence() {
+    use serde_json::{from_value, json, to_value};
+    use utilnet::{Basis, Connection, ConnectionRef, Evidence::*, Hop};
+    for (basis, wire) in [
+        (Basis::Recorded { by: None }, json!({"basis":"recorded","by":null})),
+        (Basis::Recorded { by: Some("survey".into()) }, json!({"basis":"recorded","by":"survey"})),
+        (Basis::Inferred(Touch), json!({"basis":"inferred","evidence":"touch"})),
+        (Basis::Inferred(OnLine), json!({"basis":"inferred","evidence":"on-line"})),
+        (
+            Basis::Inferred(NearObject { metres: 1.5 }),
+            json!({"basis":"inferred","evidence":"near-object","metres":1.5}),
+        ),
+        (
+            Basis::Inferred(NearLine { metres: 2.0 }),
+            json!({"basis":"inferred","evidence":"near-line","metres":2.0}),
+        ),
+    ] {
+        assert_eq!(to_value(&basis).unwrap(), wire);
+        assert_eq!(from_value::<Basis>(wire.clone()).unwrap(), basis);
+        if let Basis::Inferred(e) = &basis {
+            let mut evidence = wire.clone();
+            evidence.as_object_mut().unwrap().remove("basis");
+            assert_eq!(to_value(e).unwrap(), evidence);
+            assert_eq!(&from_value::<utilnet::Evidence>(evidence).unwrap(), e);
+        }
+        let mut hop = wire.clone();
+        hop["from"] = json!("B");
+        hop["to"] = json!("A");
+        assert_eq!(to_value(Hop { from: "B", to: "A", basis: &basis }).unwrap(), hop);
+        let c = Connection { a: "A".into(), b: "B".into(), basis };
+        let mut pair = wire;
+        pair["a"] = json!("A");
+        pair["b"] = json!("B");
+        let view = ConnectionRef { a: &c.a, b: &c.b, basis: &c.basis };
+        assert_eq!(to_value(view).unwrap(), pair);
+        assert_eq!(to_value(&c).unwrap(), pair);
+        assert_eq!(from_value::<Connection>(pair).unwrap(), c);
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn reject_conflicting_provenance() {
+    use serde_json::json;
+    for mut bad in [
+        json!({"Recorded":{"by":null}}),
+        json!({"Inferred":{"NearObject":{"metres":1.5}}}),
+        json!({"basis":"recorded","evidence":"touch"}),
+        json!({"basis":"inferred","evidence":"near-line"}),
+        json!({"basis":"inferred","evidence":"unknown"}),
+        json!({"basis":"inferred","evidence":"touch","by":"survey"}),
+        json!({"basis":"inferred","evidence":"on-line","metres":2}),
+    ] {
+        assert!(serde_json::from_value::<utilnet::Basis>(bad.clone()).is_err(), "{bad}");
+        bad["a"] = json!("A");
+        bad["b"] = json!("B");
+        assert!(serde_json::from_value::<utilnet::Connection>(bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn proximity_distance_bounds() {
+    use serde_json::{from_value, json, to_value};
+    use utilnet::{Basis, Evidence};
+    for metres in [-1., f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 300_000_001.] {
+        for evidence in [Evidence::NearLine { metres }, Evidence::NearObject { metres }] {
+            assert!(to_value(Basis::Inferred(evidence)).is_err());
+        }
+        for kind in ["near-line", "near-object"] {
+            assert!(
+                from_value::<Basis>(json!({"basis":"inferred","evidence":kind,"metres":metres})).is_err()
+            );
+        }
+    }
+    for metres in [0., 300_000_000.] {
+        let wire = json!({"evidence":"near-line","metres":metres});
+        assert_eq!(to_value(from_value::<Evidence>(wire.clone()).unwrap()).unwrap(), wire);
+    }
 }

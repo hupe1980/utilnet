@@ -31,8 +31,12 @@ q = "How do I choose a snapping distance?"
 a = "Use survey to measure gaps at line ends. Set a reach per object kind, then use score to check missed and incorrect connections against independent labels."
 
 [[extra.faq]]
-q = "What if two cabinets are equally close?"
-a = "By default, two eligible cabinets leave the end unresolved. The question lists candidate IDs and distances so you can verify the connection."
+q = "How does utilnet handle ambiguous connections?"
+a = "If two cabinets are within reach, utilnet flags the line end for review even when one is closer. Check the candidate IDs and distances before recording a link."
+
+[[extra.faq]]
+q = "How do I tell recorded and inferred connections apart?"
+a = "Check the basis of each connection. Recorded links can name who supplied them. Inferred links describe how the geometry connects, including the gap in metres for nearby features."
 
 [[extra.faq]]
 q = "Which customers lose supply if a cable is cut?"

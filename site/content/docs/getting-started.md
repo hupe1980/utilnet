@@ -1,6 +1,6 @@
 +++
 title = "Getting started"
-description = "Install utilnet, add elements from a GIS export, set how connections are inferred, read the questions and trace."
+description = "Build a utility network in Rust from GIS points and lines, inspect uncertain connections and trace a customer to its source."
 weight = 10
 
 [extra]
@@ -12,7 +12,7 @@ search_title = "Getting started: a utility network from GIS data in Rust"
 Use Rust 1.85 or newer. For Python, see the [Python guide](@/docs/python.md).
 
 ```sh
-cargo add utilnet@0.7
+cargo add utilnet
 ```
 
 Add `--features serde` to serialise elements, connections, questions and feeders.

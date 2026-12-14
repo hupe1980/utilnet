@@ -97,20 +97,27 @@ struct Hop {
     origin: String,
     target: String,
     basis: &'static str,
+    evidence: Option<&'static str>,
     metres: Option<f64>,
     by: Option<String>,
 }
 impl Hop {
     fn new(a: &str, b: &str, basis: &Basis) -> Self {
-        let (basis, metres, by) = match basis {
-            Basis::Recorded { by } => ("recorded", None, by.clone()),
-            Basis::Inferred(Evidence::Touch) => ("touch", None, None),
-            Basis::Inferred(Evidence::OnLine) => ("on-line", None, None),
-            Basis::Inferred(Evidence::NearObject { metres }) => ("near-object", Some(*metres), None),
-            Basis::Inferred(Evidence::NearLine { metres }) => ("near-line", Some(*metres), None),
-            _ => ("unknown", None, None),
+        let (basis, evidence, metres, by) = match basis {
+            Basis::Recorded { by } => ("recorded", None, None, by.clone()),
+            Basis::Inferred(e) => {
+                let (name, metres) = match e {
+                    Evidence::Touch => ("touch", None),
+                    Evidence::OnLine => ("on-line", None),
+                    Evidence::NearObject { metres } => ("near-object", Some(*metres)),
+                    Evidence::NearLine { metres } => ("near-line", Some(*metres)),
+                    _ => ("unknown", None),
+                };
+                ("inferred", Some(name), metres, None)
+            }
+            _ => ("unknown", None, None, None),
         };
-        Self { origin: a.into(), target: b.into(), basis, metres, by }
+        Self { origin: a.into(), target: b.into(), basis, evidence, metres, by }
     }
 }
 #[pyclass(module = "utilnet", frozen, get_all)]
@@ -417,8 +424,19 @@ impl Network {
             Review::Absent => "absent",
         }
     }
-    fn connections(&self, py: Python<'_>) -> Vec<Hop> {
-        py.detach(|| self.0.connections().into_iter().map(|c| Hop::new(&c.a, &c.b, &c.basis)).collect())
+    /// Count all connections without constructing hops.
+    fn connection_count(&self, py: Python<'_>) -> usize {
+        py.detach(|| self.0.connection_count())
+    }
+    /// Return a window in endpoint id order. Restart paging after editing the network.
+    #[pyo3(signature = (*, offset=0, limit=None))]
+    fn connections(&self, py: Python<'_>, offset: usize, limit: Option<usize>) -> Vec<Hop> {
+        py.detach(|| {
+            self.0
+                .connection_window(offset, limit.unwrap_or(usize::MAX))
+                .map(|c| Hop::new(c.a, c.b, c.basis))
+                .collect()
+        })
     }
     fn basis(&self, a: &str, b: &str) -> PyResult<Option<Hop>> {
         Ok(self.0.basis(a, b).map_err(error)?.map(|e| Hop::new(a, b, e)))
