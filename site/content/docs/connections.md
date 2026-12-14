@@ -4,7 +4,7 @@ description = "Check GIS connections, set snapping distances by feature type and
 weight = 20
 
 [extra]
-search_title = "GIS connectivity rules and connection evidence"
+search_title = "GIS snapping distances and connection evidence"
 +++
 
 A recorded link takes priority over geometry. For other connections, utilnet checks the drawing
@@ -54,15 +54,17 @@ A borrowed `Hop` from `path_to_source_with_basis` serializes in travel order wit
 
 ```json
 [
-  {"a":"A","b":"B","basis":"recorded","by":"survey"},
-  {"a":"B","b":"C","basis":"inferred","evidence":"near-object","metres":1.5}
+  {"a":"A","b":"B","basis":"recorded"},
+  {"a":"B","b":"C","basis":"recorded","by":"survey"},
+  {"a":"C","b":"D","basis":"inferred","evidence":"near-object","metres":1.5}
 ]
 ```
 
-Serialize a `Basis` alone to omit endpoints. An `Evidence` alone starts with
-`evidence`. The values `touch` and `on-line` carry no distance. Both
-`near-object` and `near-line` require finite `metres` from 0 to 300,000,000 inclusive. A recorded connection without
-attribution emits `"by":null`. Recorded attribution and inferred evidence cannot appear together.
+A plain `link` omits `by`. A `link_by` includes the supplied name, even an empty
+string. A standalone `Basis` has the same fields without endpoints.
+
+Inferred links carry `evidence`. Only `near-object` and `near-line` include
+`metres`. The values `touch` and `on-line` carry no distance.
 
 ## How a line end is joined
 
@@ -92,19 +94,27 @@ near a line, then the shorter distance. The order the data arrive in does not ma
 use utilnet::Reach;
 
 let reach = Reach::new()
-    .object("station", 2.0)   // a cable stops at the wall
+    .object("station", 2.0)
     .object("cabinet", 0.5)
-    .lines(0.2)               // off unless set
-    .through("joint")         // off unless set
-    .sites(0.01);             // points within 1 cm are one site; off unless set
+    .lines(0.2)
+    .through("joint")
+    .sites(0.01);
 ```
 
-Set it with `net.set_reach(reach)`, before or after adding elements; every later answer follows it. A new network
-joins by touch only.
+Apply the rules with `net.set_reach(reach)`. A station wall may justify a
+two-metre gap while a cabinet needs only half a metre.
 
-There is no default and no single tolerance. One large enough for a station's wall joins the wrong house; one small
-enough for a house misses the station. A kind without a reach is joined by touch only. Keep reaches to metres: the
-larger the reach, the more candidates each end has to measure.
+### Reach settings in JSON
+
+With `serde`, an empty object `{}` means touch only. This JSON matches the Rust settings above.
+
+```json
+{"objects":{"cabinet":0.5,"station":2.0},"lines":0.2,"sites":0.01,"through":["joint"]}
+```
+
+Omit `lines` to disable end-to-line matching. Set `"lines":0` to match an end
+exactly on another line’s interior. Enabled sites have a minimum radius of
+1 mm. Decoding rejects unknown keys and distances outside 0 to 300,000,000 metres.
 
 ### Setting reach from a survey
 

@@ -30,7 +30,8 @@ pub enum Basis {
     /// The source data or an answer state it, set with [`link`](Network::link) or [`link_by`](Network::link_by).
     Recorded {
         /// Who or what recorded it, as the caller named it in [`link_by`](Network::link_by): `export`,
-        /// `answer:ana`.
+        /// `answer:ana`. Serialized only when present.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
         by: Option<String>,
     },
     /// Inferred from the drawing.
@@ -85,13 +86,14 @@ pub enum Evidence {
 
 #[cfg(feature = "serde")]
 mod distance {
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+    use std::collections::BTreeMap;
 
     fn checked(m: f64) -> Result<f64, &'static str> {
         (0.0..=super::MAX_REACH)
             .contains(&m)
             .then_some(m)
-            .ok_or("proximity distance outside the coordinate range")
+            .ok_or("distance must be finite and between 0 and 300000000 metres")
     }
 
     pub(super) fn serialize<S: Serializer>(m: &f64, s: S) -> Result<S::Ok, S::Error> {
@@ -99,7 +101,23 @@ mod distance {
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
-        checked(f64::deserialize(d)?).map_err(serde::de::Error::custom)
+        checked(f64::deserialize(d)?).map_err(D::Error::custom)
+    }
+
+    pub(super) fn optional<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+        Option::<f64>::deserialize(d)?.map(checked).transpose().map_err(D::Error::custom)
+    }
+
+    pub(super) fn sites<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+        Ok(optional(d)?.map(|m| m.max(super::TOUCH)))
+    }
+
+    pub(super) fn objects<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, f64>, D::Error> {
+        let objects = BTreeMap::deserialize(d)?;
+        for &m in objects.values() {
+            checked(m).map_err(D::Error::custom)?;
+        }
+        Ok(objects)
     }
 }
 
@@ -119,7 +137,10 @@ fn no_evidence_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::E
 /// and the distance differs by kind and by source. A kind without a reach is joined by touch only. Everything beyond
 /// touch is off until set.
 ///
-/// The larger the reach, the more candidates each line end has to measure: a reach of metres is what drawings need.
+/// With `serde`, an empty object means touch only. Settings omit inactive rules.
+/// Decoding rejects unknown keys and distances outside 0 to 300,000,000 metres.
+///
+/// Larger distances can increase the number of candidates at each line end.
 ///
 /// ```
 /// use utilnet::Reach;
@@ -130,11 +151,24 @@ fn no_evidence_fields<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::E
 ///     .sites(0.01);           // PoP and OLT drawn within a centimetre
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default, deny_unknown_fields))]
 pub struct Reach {
+    #[cfg_attr(
+        feature = "serde",
+        serde(skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "distance::objects")
+    )]
     objects: BTreeMap<String, f64>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(skip_serializing_if = "Option::is_none", deserialize_with = "distance::optional")
+    )]
     lines: Option<f64>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(skip_serializing_if = "Option::is_none", deserialize_with = "distance::sites")
+    )]
     sites: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "BTreeSet::is_empty"))]
     through: BTreeSet<String>,
 }
 
@@ -199,10 +233,6 @@ impl Reach {
 
     fn of(&self, kind: &str) -> Option<f64> {
         self.objects.get(kind).copied()
-    }
-
-    fn max(&self) -> f64 {
-        self.objects.values().copied().chain(self.lines).fold(TOUCH, f64::max)
     }
 }
 
@@ -271,9 +301,16 @@ pub(crate) fn infer(net: &Network) -> Inference {
     // Cells grow with the total length of the lines, so that filing them stays within a constant times the number of
     // points, ends and segments, however long one of them is.
     let (mut count, mut length) = (0usize, 0.0f64);
+    // Only kinds present in the drawing can widen the point search.
+    let mut object_radius = TOUCH;
     for e in &net.elements {
         match (&e.shape, e.role) {
-            (Shape::Point(_), _) => count += 1,
+            (Shape::Point(_), _) => {
+                count += 1;
+                if let Some(r) = reach.of(&e.kind) {
+                    object_radius = object_radius.max(r);
+                }
+            }
             (Shape::Line(line), Role::Line) => {
                 count += 2 + line.len() - 1;
                 length += line.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
@@ -281,7 +318,8 @@ pub(crate) fn infer(net: &Network) -> Inference {
             _ => {}
         }
     }
-    let cell = (reach.max() * 2.0).max(25.0).max(length / (4.0 * count.max(1) as f64));
+    let radius = object_radius.max(reach.lines.unwrap_or(0.0));
+    let cell = (radius * 2.0).max(25.0).max(length / (4.0 * count.max(1) as f64));
     let mut points = Grid::new(cell);
     let mut ends = Grid::new(cell);
     // Segments are filed by number; `segment[k]` is the line and the position of its first point.
@@ -476,9 +514,10 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 }
             };
             // An end on a point joins that point only, so that two cables at an open switch stay apart.
-            let mut touching: Vec<(usize, f64)> = points
-                .candidates(at, TOUCH)
-                .into_iter()
+            let point_candidates = points.candidates(at, object_radius);
+            let mut touching: Vec<(usize, f64)> = point_candidates
+                .iter()
+                .copied()
                 .filter(|&j| !net.apart.contains(&key(i, j)))
                 .map(|j| (j, point(j).distance(at)))
                 .filter(|&(_, d)| d <= TOUCH)
@@ -519,27 +558,28 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 }
                 continue;
             }
-            let mut near: Vec<(usize, f64)> = points
-                .candidates(at, reach.max())
-                .into_iter()
-                .filter(|&j| !net.apart.contains(&key(i, j)))
-                .filter_map(|j| {
-                    let r = reach.of(&net.elements[j].kind)?;
-                    let d = point(j).distance(at);
-                    (d <= r).then_some((j, d))
-                })
-                .collect();
-            by_distance(&mut near);
-            if !near.is_empty() {
-                match (near.len(), reach.sites) {
-                    (1, None) => join(&mut found, vec![near[0].0]),
-                    (_, None) => questions.push(question(&near, Near::Point)),
-                    _ => match gather(&near) {
-                        Some(members) => join(&mut found, members),
-                        None => questions.push(question(&near, Near::Point)),
-                    },
+            if object_radius > TOUCH {
+                let mut near: Vec<(usize, f64)> = point_candidates
+                    .into_iter()
+                    .filter(|&j| !net.apart.contains(&key(i, j)))
+                    .filter_map(|j| {
+                        let r = reach.of(&net.elements[j].kind)?;
+                        let d = point(j).distance(at);
+                        (d <= r).then_some((j, d))
+                    })
+                    .collect();
+                by_distance(&mut near);
+                if !near.is_empty() {
+                    match (near.len(), reach.sites) {
+                        (1, None) => join(&mut found, vec![near[0].0]),
+                        (_, None) => questions.push(question(&near, Near::Point)),
+                        _ => match gather(&near) {
+                            Some(members) => join(&mut found, members),
+                            None => questions.push(question(&near, Near::Point)),
+                        },
+                    }
+                    continue;
                 }
-                continue;
             }
             if let Some(r) = reach.lines {
                 let mut near = lines_near(at, r);

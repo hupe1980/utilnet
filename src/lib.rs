@@ -53,7 +53,8 @@
 //! # Feature flags
 //!
 //! - `serde`: `Serialize` and `Deserialize` for model data and edits. Roles use lowercase wire names.
-//!   [Connection] and [Hop] serialize with flat `basis` and `evidence` tags. Borrowed hops are output only.
+//!   [Connection] and [Hop] serialize with flat `basis` and `evidence` tags. Optional fields such as
+//!   `by` and `at` are omitted when absent. Borrowed hops are output only.
 
 #![doc(
     html_logo_url = "https://hupe1980.github.io/utilnet/favicon.svg",

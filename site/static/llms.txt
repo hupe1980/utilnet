@@ -12,7 +12,8 @@ Use `connection_count()` for totals, `basis` for provenance and `path_to_source_
 - [Records and schematics](https://hupe1980.github.io/utilnet/docs/records/) covers historical snapshots, store validation and layout.
 - [Getting started](https://hupe1980.github.io/utilnet/docs/getting-started/): install, elements, set_reach, check, trace, errors
 - [How it works](https://hupe1980.github.io/utilnet/docs/how-it-works/): why GIS exports lose connectivity, five roles for every sector, open points, parts, feeders, dominators
-- [Connections and evidence](https://hupe1980.github.io/utilnet/docs/connections/): recorded (by whom), touch, sites, points on a line, near an object, near a line; reach per kind, set from a survey of line ends; placement apart from connection
+- [Connections and evidence](https://hupe1980.github.io/utilnet/docs/connections/) explains recorded links, geometric evidence and optional JSON attribution.
+- [Reach settings](https://hupe1980.github.io/utilnet/docs/connections/#reach-settings-in-json) shows how to configure snapping distances, sites and points on lines.
 - [Questions](https://hupe1980.github.io/utilnet/docs/questions/): every kind with its id, consumers in doubt, stated feeders as a second opinion
 - [Answers](https://hupe1980.github.io/utilnet/docs/answers/): link, separate, set open or accept each kind of question; save and replay answers after a re-import
 - [Tracing and feeders](https://hupe1980.github.io/utilnet/docs/tracing-and-feeders/): open points, sources, paths, consumers behind, feeders

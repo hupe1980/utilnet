@@ -433,6 +433,7 @@ fn typed_questions_escape_text_without_changing_ids() {
     for q in n.check().into_iter().chain(other.check()) {
         let value = serde_json::to_value(&q).unwrap();
         assert_eq!(value["kind"]["key"], q.key());
+        assert_eq!(value.get("at").is_some(), q.at.is_some());
         keys.insert(q.key());
         assert_eq!(serde_json::from_value::<Question>(value).unwrap(), q);
         assert_ne!(q.to_string(), q.message(Language::German));

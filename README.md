@@ -49,6 +49,7 @@ fn main() -> Result<(), utilnet::Error> {
 
 Use `net.iter_connections()` to borrow every pair in ID order. With `serde`,
 [export connections and path hops as JSON](https://hupe1980.github.io/utilnet/docs/connections/#connection-json).
+Use `link_by` to include attribution. A plain `link` omits `by`.
 
 ## Python
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.0 (2026-12-15)
+
+### Breaking changes
+
+- Serde omits `by` on unattributed links and `at` on questions without a
+  location. Treat missing fields as absent. Explicit `null` still decodes
+  as absent. Empty names and coordinates at the origin are preserved.
+- `Reach` serializes only configured rules. Empty settings serialize as `{}`.
+  Decoding rejects unknown keys and invalid distances. Site radii below 1 mm
+  use the same minimum as `Reach::sites`.
+
+### Performance
+
+- Inference ignores unused point kinds when sizing the search grid. Touch
+  and proximity checks share one candidate lookup per line end.
+
 ## 0.8.0 (2026-12-14)
 
 ### Breaking changes

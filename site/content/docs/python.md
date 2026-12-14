@@ -35,8 +35,8 @@ assert net.count_behind("L") == 4
 assert net.schematic(["L"])["H"] == (12, 0)
 ```
 
-Each hop has a `basis` of `recorded` or `inferred`. Recorded hops have optional
-`by` attribution. Inferred hops carry `evidence` and, for proximity, `metres`.
+A recorded hop has `basis == "recorded"`. Its `by` attribute is `None` unless
+you supplied a name to `link`. Inferred hops carry `evidence` and, for proximity, `metres`.
 
 Call `net.connections()` for every pair. Use nonnegative keyword arguments
 `offset` and `limit` to build just the hops on screen. Offsets start at zero.

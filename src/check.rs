@@ -101,7 +101,8 @@ pub struct Question {
     /// The elements concerned: the line first, then up to [`CANDIDATES`](crate::CANDIDATES) candidates nearest first;
     /// the elements of a part by id; the sources by id; or the elements that disagree with their feeder, by id.
     pub elements: Vec<String>,
-    /// Where, if it is about one place.
+    /// Location for a question about one place. Omitted from JSON when absent.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub at: Option<Coord>,
     /// How many consumers it leaves in doubt, each counted by its [weight](crate::Element::weight): those in parts that
     /// no source feeds or several feed, or those behind the elements that state another feeder. Answer the questions

@@ -72,9 +72,9 @@ but the separated one.
 
 ## Who answered
 
-`link_by("C1", "K1", "answer:ana")` records the connection with who or what stated it; `connections()` returns it as
-`Basis::Recorded { by: Some("answer:ana") }`, next to the export's own `link` with `by: None`. Save the recorded
-connections with their `by`, and replay them with `link_by`.
+Use `link_by("C1", "K1", "answer:ana")` to keep the recorder’s name. When
+replaying a recorded pair, use `link_by` if `by` is present and `link` if it
+is absent. Calling `link` on an existing pair clears its attribution.
 
 ## Set open
 

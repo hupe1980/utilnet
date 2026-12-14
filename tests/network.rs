@@ -320,6 +320,11 @@ fn questions_as_json() {
         json,
         r#"{"id":"loose-end:C1:start","kind":{"key":"loose-end","end":"start"},"elements":["C1"],"at":{"x":1.5,"y":0.0},"consumers":0}"#
     );
+    let mut origin = Network::new();
+    origin.add(Element::line("L", "line", vec![c(0., 0.), c(1., 0.)])).unwrap();
+    let questions = origin.check();
+    let start = questions.iter().find(|q| q.id == "loose-end:L:start").unwrap();
+    assert_eq!(serde_json::to_value(start).unwrap()["at"], serde_json::json!({"x":0.0,"y":0.0}));
     let reach: Reach = serde_json::from_str(&serde_json::to_string(&reach()).unwrap()).unwrap();
     assert_eq!(reach, self::reach());
 }
@@ -909,4 +914,65 @@ fn a_site_of_two_sources_traces_as_one_source() {
     }
     assert_eq!(two.count_behind("UeP").unwrap(), two.count_behind("PoP").unwrap());
     assert_eq!(two.count_behind("PoP").unwrap(), 4);
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn sparse_reach_settings() {
+    use serde_json::{from_value, json, to_value};
+    for (reach, wire) in [
+        (Reach::new(), json!({})),
+        (Reach::new().lines(0.), json!({"lines":0.0})),
+        (
+            Reach::new().object("joint", 0.).sites(0.01).lines(1.).through("tap"),
+            json!({"objects":{"joint":0.0},"sites":0.01,"lines":1.0,"through":["tap"]}),
+        ),
+    ] {
+        assert_eq!(to_value(&reach).unwrap(), wire);
+        assert_eq!(from_value::<Reach>(wire).unwrap(), reach);
+    }
+    let off = from_value::<Reach>(json!({"lines":null,"sites":null})).unwrap();
+    let mut n = Network::new();
+    n.add(Element::line("main", "line", vec![c(-2., 0.), c(2., 0.)])).unwrap();
+    n.add(Element::line("tap", "line", vec![c(0., 0.), c(0., 2.)])).unwrap();
+    n.set_reach(off);
+    assert_eq!(n.connection_count(), 0);
+    n.set_reach(from_value(json!({"lines":0})).unwrap());
+    assert_eq!(n.basis("main", "tap").unwrap(), Some(&Basis::Inferred(Evidence::NearLine { metres: 0. })));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn reach_input_bounds() {
+    use serde_json::{from_value, json};
+    for d in [-1., 300_000_001.] {
+        for wire in [json!({"objects":{"joint":d}}), json!({"lines":d}), json!({"sites":d})] {
+            assert!(from_value::<Reach>(wire.clone()).is_err(), "{wire}");
+        }
+    }
+    assert!(from_value::<Reach>(json!({"site":1})).is_err());
+    let mut net = Network::new();
+    net.add(Element::point("A", Role::Device, "joint", c(1., 1.))).unwrap();
+    net.add(Element::point("B", Role::Device, "joint", c(1.0005, 1.))).unwrap();
+    for d in [0., 1e-20, utilnet::TOUCH] {
+        let reach = from_value::<Reach>(json!({"sites":d})).unwrap();
+        assert_eq!(reach, Reach::new().sites(d));
+        net.set_reach(reach);
+        assert_eq!(net.sites(), [["A", "B"]]);
+    }
+}
+
+#[test]
+fn unused_reach_kinds_do_not_change_inference() {
+    let mut net = feeder(true);
+    let mut settings = reach();
+    net.set_reach(settings.clone());
+    let pairs = net.connections();
+    let questions = net.check();
+    for i in 0..2000 {
+        settings = settings.object(format!("unused-{i}"), 3e8);
+    }
+    net.set_reach(settings);
+    assert_eq!(net.connections(), pairs);
+    assert_eq!(net.check(), questions);
 }

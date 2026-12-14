@@ -7,9 +7,10 @@ weight = 30
 search_title = "Find loose ends and disconnected utility customers"
 +++
 
-utilnet never guesses. What the data leave open is a `Question`: an id that stays the same however the data are
-ordered, a kind, the elements concerned, a position if it is about one place, and the number of end users it leaves in
-doubt.
+A `Question` identifies an unresolved issue, the elements involved and the
+estimated number of consumers at risk. Its ID is independent of import order. In JSON, `at` is
+present only when the question has a single location. The origin `{"x":0,"y":0}`
+is a valid location.
 
 ```rust
 use utilnet::Network;
@@ -21,9 +22,8 @@ fn print_questions(net: &Network) {
 }
 ```
 
-`check()` returns every question in one list: from inference, from the parts of the network, from recorded lengths
-and from stated feeders. The ones that leave the most consumers in doubt come first, then by id. Answer from the top:
-[Answers](@/docs/answers.md) shows which call answers which kind.
+`check()` lists open questions by estimated impact, highest first, then by ID.
+See [Answers](@/docs/answers.md) for the action that resolves each kind.
 
 Use `net.check_limit(20)` (Python `net.check(limit=20)`) for the first screen.
 It returns up to 20 questions in exactly the order of `check()`. Zero skips the

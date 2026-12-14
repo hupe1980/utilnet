@@ -49,7 +49,7 @@
     <div class="hero-text">
     <p class="eyebrow">Rust and Python · any utility · MIT or Apache-2.0</p>
     <h1>Utility network topology <span class="accent">from GIS data</span></h1>
-    <p class="lede">utilnet connects points and lines from GIS exports. Trace a customer to its source, check ambiguous connections and see who loses supply after a cut.</p>
+    <p class="lede">Build a network from GIS points and lines. Trace customers to their sources, review uncertain connections and see who loses supply after a cut.</p>
     <div class="cta">
       <a class="btn btn-primary" href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
       <a class="btn" href="{{ get_url(path='@/docs/questions.md') }}">Review connections</a>
@@ -85,7 +85,7 @@
   <div class="split">
     <section>
       <h2 id="connect">Check GIS connectivity</h2>
-      <p>Set a reach for each kind of object and review unresolved line ends.</p>
+      <p>Set <a href="{{ get_url(path='@/docs/connections.md') }}#reach-per-kind">snapping distances by object kind</a> and review unresolved line ends.</p>
 {{ load_data(path="includes/snippet-connect.md", format="plain") | markdown | safe }}
     </section>
     <section>

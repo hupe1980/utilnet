@@ -28,15 +28,15 @@ a = "Read the file in your GIS tool, project coordinates into metres and add poi
 
 [[extra.faq]]
 q = "How do I choose a snapping distance?"
-a = "Use survey to measure gaps at line ends. Set a reach per object kind, then use score to check missed and incorrect connections against independent labels."
+a = "Start with touch only (1 mm). Use survey to measure gaps, then set a separate reach in metres for each object kind. Check the result against known connections."
 
 [[extra.faq]]
 q = "How does utilnet handle ambiguous connections?"
-a = "If two cabinets are within reach, utilnet flags the line end for review even when one is closer. Check the candidate IDs and distances before recording a link."
+a = "When two separate cabinets qualify at the same priority, utilnet asks for review even if one is closer. Compare the candidate IDs and distances before recording a link."
 
 [[extra.faq]]
 q = "How do I tell recorded and inferred connections apart?"
-a = "Check the basis of each connection. Recorded links can name who supplied them. Inferred links describe how the geometry connects, including the gap in metres for nearby features."
+a = "Read the basis field. Recorded links can include the recorder’s name. Inferred links include evidence and, for nearby features, the gap in metres."
 
 [[extra.faq]]
 q = "Which customers lose supply if a cable is cut?"

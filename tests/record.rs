@@ -315,7 +315,8 @@ fn flat_connection_evidence() {
     use serde_json::{from_value, json, to_value};
     use utilnet::{Basis, Connection, ConnectionRef, Evidence::*, Hop};
     for (basis, wire) in [
-        (Basis::Recorded { by: None }, json!({"basis":"recorded","by":null})),
+        (Basis::Recorded { by: None }, json!({"basis":"recorded"})),
+        (Basis::Recorded { by: Some(String::new()) }, json!({"basis":"recorded","by":""})),
         (Basis::Recorded { by: Some("survey".into()) }, json!({"basis":"recorded","by":"survey"})),
         (Basis::Inferred(Touch), json!({"basis":"inferred","evidence":"touch"})),
         (Basis::Inferred(OnLine), json!({"basis":"inferred","evidence":"on-line"})),
@@ -349,6 +350,24 @@ fn flat_connection_evidence() {
         assert_eq!(to_value(&c).unwrap(), pair);
         assert_eq!(from_value::<Connection>(pair).unwrap(), c);
     }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn replacing_a_link_clears_attribution() {
+    use serde_json::{from_value, json, to_value};
+    use utilnet::{Basis, Coord, Element, Network, Role};
+    let mut net = Network::new();
+    for (id, role) in [("A", Role::Source), ("B", Role::Consumer)] {
+        net.add(Element::point(id, role, "point", Coord::new(0., 0.))).unwrap();
+    }
+    let trace = |n: &Network| to_value(n.path_to_source_with_basis("B").unwrap().unwrap()).unwrap();
+    net.link_by("A", "B", "survey").unwrap();
+    assert_eq!(trace(&net), json!([{"from":"B","to":"A","basis":"recorded","by":"survey"}]));
+    net.link("B", "A").unwrap();
+    assert_eq!(trace(&net), json!([{"from":"B","to":"A","basis":"recorded"}]));
+    let anonymous = from_value::<Basis>(json!({"basis":"recorded","by":null})).unwrap();
+    assert_eq!(to_value(anonymous).unwrap(), json!({"basis":"recorded"}));
 }
 
 #[cfg(feature = "serde")]

@@ -16,6 +16,10 @@ net.add(Element.line("L", "cable", [(0, 0), (12, 0)]))
 assert net.path_to_source("L") == ["L", "S"]
 hop = net.basis("L", "S")
 assert hop and (hop.basis, hop.evidence) == ("inferred", "touch")
+
+net.link("L", "S", by="survey")
+hop = net.basis("L", "S")
+assert hop and (hop.basis, hop.by) == ("recorded", "survey")
 ```
 
 Use projected coordinates in metres. Call `net.check(limit=10)` for the highest-priority
