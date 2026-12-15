@@ -128,6 +128,9 @@ fn drive(name: &str, mutant: &str) -> Result<(), String> {
                 let day = if mutant == "gap" && day == 6 && known == 35 { 5 } else { day };
                 let day = if mutant == "erase" && day == 20 && known == 21 { 19 } else { day };
                 book.at(day, known / 7).map(|mut n| {
+                    if mutant == "masked" && known == 21 {
+                        n.clear_names("L", utilnet::LineEnd::End).unwrap();
+                    }
                     if name == "link-details" && day == 10 {
                         match mutant {
                             "ends" => n.link_by("A", "B", "survey").unwrap(),
@@ -180,6 +183,7 @@ fn portable_cases_reject_mutants() {
         drive(c.name(), "").unwrap();
     }
     for (name, defect, field) in [
+        ("named-ends", "masked", "named targets"),
         ("link-details", "by", "basis"),
         ("link-details", "ends", "end contacts"),
         ("link-details", "flag", "recorded_only"),
@@ -230,6 +234,7 @@ fn mixed_timelines() {
                         joined = true;
                     }
                     Unlink(..) => joined = false,
+                    Name { .. } | ClearNames { .. } => unreachable!(),
                 }
             }
         }
@@ -549,5 +554,255 @@ mod details {
         )
         .unwrap_err();
         assert!(msg.to_string().contains("invalid length 3"), "{msg}");
+    }
+}
+
+mod names {
+    use utilnet::{
+        Coord, Edit, Element, Error,
+        LineEnd::{End, Start},
+        MemoryStore, Role, Store, StoreError,
+    };
+
+    fn line(id: &str) -> Element {
+        Element::line(id, "line", vec![Coord::new(0., 0.), Coord::new(10., 0.)])
+    }
+    fn point(id: &str) -> Element {
+        Element::point(id, Role::Device, "point", Coord::new(15., 0.))
+    }
+    fn book() -> MemoryStore {
+        let mut s = MemoryStore::new();
+        s.apply(&[Edit::Put(line("L")), Edit::Put(point("B")), Edit::Put(point("A"))], 0, 0).unwrap();
+        s
+    }
+
+    #[test]
+    fn recreation_and_end_scoped_withdrawal() {
+        let mut s = book();
+        let name = |p| Edit::name_end("L", End, p, "to");
+        s.apply(&[name("B"), name("A"), Edit::name_end("L", Start, "A", "from")], 1, 1).unwrap();
+        s.apply(&[Edit::clear_names("L", End), name("B")], 2, 2).unwrap();
+        let net = s.at(2, 3).unwrap();
+        assert_eq!(net.named_targets("L", Start).unwrap(), [("A", "from")]);
+        assert_eq!(net.named_targets("L", End).unwrap(), [("B", "to")]);
+        s.apply(&[Edit::Remove("B".into()), Edit::Put(point("B"))], 3, 3).unwrap();
+        assert!(s.at(3, 4).unwrap().named_targets("L", End).unwrap().is_empty());
+        s.apply(&[Edit::Remove("L".into()), Edit::Put(line("L")), name("A")], 4, 4).unwrap();
+        let restored = s.at(4, 5).unwrap();
+        assert!(restored.named_targets("L", Start).unwrap().is_empty());
+        assert_eq!(restored.named_targets("L", End).unwrap(), [("A", "to")]);
+        assert_eq!(s.at(4, 2).unwrap().named_targets("L", End).unwrap(), [("A", "to"), ("B", "to")]);
+    }
+
+    #[test]
+    fn scheduled_name_and_failed_batches_are_atomic() {
+        let mut s = book();
+        let name = || Edit::name_end("L", End, "A", "to");
+        s.apply(&[name()], 10, 1).unwrap();
+        let invalid = Edit::Put(point("A").recorded_only());
+        let err = Err(StoreError::Invalid(Error::InvalidReference("A".into())));
+        assert_eq!(s.apply(std::slice::from_ref(&invalid), 5, 2), err);
+        for edit in [
+            Edit::clear_names("L", End),
+            Edit::Remove("L".into()),
+            Edit::Remove("A".into()),
+            name(),
+            Edit::name_end("L", End, "B", "to"),
+        ] {
+            assert!(s.apply(&[edit, Edit::Remove("missing".into())], 10, 2).is_err());
+            assert_eq!(s.apply(std::slice::from_ref(&invalid), 10, 2), err);
+            assert!(s.apply(&[Edit::Put(point("L"))], 10, 2).is_err());
+            assert_eq!(s.head().unwrap(), 2);
+        }
+        s.apply(&[Edit::Put(line("B")), Edit::clear_names("L", End), invalid], 10, 2).unwrap();
+        assert!(s.at(10, 3).unwrap().named_targets("L", End).unwrap().is_empty());
+    }
+
+    // A forward fold over every visible prefix, independent of the store's reverse replay.
+    #[test]
+    fn backdated_names_match_forward_replay() {
+        let mut s = book();
+        let add = |end, target, field| Edit::name_end("L", end, target, field);
+        let rows = [
+            (3, vec![add(End, "A", "z"), add(Start, "B", "from")]),
+            (9, vec![Edit::clear_names("L", End), add(End, "B", "to")]),
+            (6, vec![add(End, "B", "also"), add(End, "A", "a")]),
+            (5, vec![Edit::Remove("B".into()), Edit::Put(point("B"))]),
+            (6, vec![Edit::clear_names("L", Start), add(Start, "A", "origin")]),
+            (8, vec![Edit::Remove("L".into()), Edit::Put(line("L")), add(Start, "B", "new")]),
+            (1, vec![add(End, "A", "early")]),
+        ];
+        for (day, batch) in &rows {
+            s.apply(batch, *day, s.head().unwrap()).unwrap();
+        }
+        for prefix in 0..=rows.len() {
+            let mut ordered: Vec<_> = rows[..prefix].iter().collect();
+            ordered.sort_by_key(|row| row.0);
+            for day in 0..=10 {
+                for end in [Start, End] {
+                    let mut pairs = Vec::new();
+                    for (_, batch) in ordered.iter().filter(|row| row.0 <= day) {
+                        for edit in batch {
+                            match edit {
+                                Edit::Name { end: e, target, field, .. } if *e == end => {
+                                    pairs.push((target.as_str(), field.as_str()));
+                                }
+                                Edit::ClearNames { end: e, .. } if *e == end => pairs.clear(),
+                                Edit::Remove(id) if id == "L" => pairs.clear(),
+                                Edit::Remove(id) => pairs.retain(|(t, _)| t != id),
+                                _ => {}
+                            }
+                        }
+                    }
+                    pairs.sort_unstable();
+                    pairs.dedup_by_key(|p| p.0);
+                    let net = s.at(day, prefix as u64 + 1).unwrap();
+                    assert_eq!(net.named_targets("L", end).unwrap(), pairs, "{prefix} {day} {end:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn eligibility_matches_direct_network() {
+        let mut s = book();
+        s.apply(
+            &[
+                Edit::Put(Element::container("C", "duct", vec![Coord::new(0., 0.), Coord::new(5., 0.)])),
+                Edit::Put(line("M")),
+            ],
+            0,
+            1,
+        )
+        .unwrap();
+        let mut n = s.at(0, 2).unwrap();
+        for (l, t, f) in [
+            ("L", "C", "to"),
+            ("L", "L", "to"),
+            ("L", "M", "to"),
+            ("A", "B", "to"),
+            ("L", "B", " \t"),
+            ("?", "B", "to"),
+            ("L", "?", "to"),
+        ] {
+            let err = n.name_end(l, End, t, f).unwrap_err();
+            assert_eq!(s.apply(&[Edit::name_end(l, End, t, f)], 0, 2), Err(StoreError::Invalid(err)));
+        }
+        for id in ["A", "C", "?"] {
+            let err = n.clear_names(id, End).unwrap_err();
+            assert_eq!(s.apply(&[Edit::clear_names(id, End)], 0, 2), Err(StoreError::Invalid(err)));
+        }
+        assert_eq!(s.head().unwrap(), 2);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn name_wire() {
+        use serde_json::{from_value, json, to_value};
+        for (edit, wire) in [
+            (
+                Edit::name_end("L", End, "A", "to"),
+                json!({"name":{"line":"L","end":"end","target":"A","field":"to"}}),
+            ),
+            (Edit::clear_names("L", Start), json!({"clear_names":{"line":"L","end":"start"}})),
+        ] {
+            assert_eq!(to_value(&edit).unwrap(), wire);
+            assert_eq!(from_value::<Edit>(wire).unwrap(), edit);
+        }
+        for bad in [
+            json!({"clear_names":{"line":"L","end":"end","target":"A"}}),
+            json!({"name":{"line":"L","end":"end","target":"A"}}),
+            json!({"name":{"line":"L","end":"end","target":"A","field":"to","by":"x"}}),
+        ] {
+            assert!(from_value::<Edit>(bad).is_err());
+        }
+    }
+}
+
+mod export {
+    use utilnet::{
+        Basis, Coord, Edit, Element, Evidence,
+        LineEnd::{End, Start},
+        MemoryStore, Network, Role, Store,
+    };
+
+    fn fixture(reverse: bool) -> Network {
+        let mut net = Network::new();
+        let line = |id, y| Element::line(id, "line", vec![Coord::new(0., y), Coord::new(10., y)]);
+        let mut elements = [
+            line("L", 0.),
+            line("X", 20.).recorded_only(),
+            line("Z", 30.).recorded_only(),
+            Element::point("A", Role::Device, "joint", Coord::new(0., 0.)),
+            Element::point("B", Role::Source, "station", Coord::new(15., 0.)),
+            Element::point("C", Role::Device, "joint", Coord::new(10., 0.)),
+        ];
+        if reverse {
+            elements.reverse();
+        }
+        for element in elements {
+            net.add(element).unwrap();
+        }
+        net.name_end("L", End, "B", "to").unwrap();
+        net.name_end("L", End, "B", "z").unwrap();
+        if reverse {
+            net.link_by("L", "C", "").unwrap();
+            net.link_ends_by("Z", "X", &[(End, Start)], "survey").unwrap();
+        } else {
+            net.link_ends_by("X", "Z", &[(Start, End)], "survey").unwrap();
+            net.link_by("C", "L", "").unwrap();
+        }
+        net
+    }
+
+    #[test]
+    fn canonical_baseline_preserves_inputs_only() {
+        assert!(Network::new().record_edits().is_empty());
+        let net = fixture(false);
+        let batch = net.record_edits();
+        assert_eq!(batch, fixture(true).record_edits());
+        assert_eq!(batch[..6].iter().flat_map(Edit::ids).collect::<Vec<_>>(), ["A", "B", "C", "L", "X", "Z"]);
+        assert_eq!(
+            batch[6..],
+            [
+                Edit::name_end("L", End, "B", "to"),
+                Edit::link_by("C", "L", ""),
+                Edit::link_ends_by("X", "Z", [(Start, End)], "survey"),
+            ]
+        );
+        #[cfg(feature = "serde")]
+        let batch: Vec<Edit> = serde_json::from_slice(&serde_json::to_vec(&batch).unwrap()).unwrap();
+        let mut store = MemoryStore::new();
+        let first = store.apply(&batch, 0, 0).unwrap();
+        let restored = store.at(0, first).unwrap();
+        assert_eq!(restored.record_edits(), batch);
+        assert_eq!(restored.basis("L", "A").unwrap(), Some(&Basis::Inferred(Evidence::Touch)));
+        assert_eq!(restored.named_targets("L", End).unwrap(), [("B", "to")]);
+        let next = store.apply(&[Edit::Unlink("L".into(), "C".into())], 1, first).unwrap();
+        assert_eq!(
+            store.at(1, next).unwrap().basis("L", "B").unwrap(),
+            Some(&Basis::Inferred(Evidence::Named { field: "to".into() }))
+        );
+    }
+
+    #[test]
+    fn withdrawn_values_stay_out_of_export() {
+        let mut net = fixture(true);
+        net.link("X", "Z").unwrap();
+        net.clear_names("L", End).unwrap();
+        net.name_end("L", Start, "B", "from").unwrap();
+        net.name_end("L", Start, "A", "from").unwrap();
+        net.separate("L", "A").unwrap();
+        net.place("L", "B").unwrap();
+        let batch = net.record_edits();
+        assert_eq!(
+            batch[6..],
+            [
+                Edit::name_end("L", Start, "A", "from"),
+                Edit::name_end("L", Start, "B", "from"),
+                Edit::link_by("C", "L", ""),
+                Edit::link("X", "Z"),
+            ]
+        );
     }
 }

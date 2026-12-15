@@ -91,3 +91,45 @@ def test_joint_history() -> None:
     assert not store.at(10).end_contacts("A", "B")
     with pytest.raises(Error, match="one or two"):
         Edit.link_ends("A", "B", range(1_000_000_000))  # type: ignore[arg-type]
+
+
+def test_named_history() -> None:
+    store = MemoryStore()
+    first = store.apply(
+        [
+            Edit.put(Element.line("L", "line", [(0, 0), (10, 0)])),
+            Edit.put(Element.point("B", "device", "cabinet", (15, 0))),
+            Edit.name_end("L", "end", "B", "destination"),
+        ],
+        1,
+        0,
+    )
+    store.apply([Edit.clear_names("L", "end")], 2, first)
+    assert store.at(2).named_targets("L", "end") == []
+    old = store.at(2, first)
+    assert old.named_targets("L", "end") == [("B", "destination")]
+    hops = old.path_with_basis("L", "B")
+    assert hops and hops[0].field == "destination"
+
+
+def test_record_export() -> None:
+    net = Network()
+    assert net.record_edits() == []
+    net.add(Element.line("L", "line", [(0, 0), (10, 0)]))
+    net.add(Element.point("B", "device", "cabinet", (15, 0)))
+    net.add(Element.point("A", "source", "station", (0, 0)))
+    net.name_end("L", "end", "B", "destination")
+    net.link("L", "B", by="survey")
+    edits = net.record_edits()
+    net.clear_names("L", "end")
+    store = MemoryStore()
+    first = store.apply(edits, 0, 0)
+    snapshot = store.at(0)
+    assert snapshot.named_targets("L", "end") == [("B", "destination")]
+    hop = snapshot.basis("L", "A")
+    assert hop and hop.evidence == "touch"
+    joint = snapshot.basis("L", "B")
+    assert joint and joint.by == "survey"
+    store.apply([Edit.unlink("L", "B")], 1, first)
+    restored = store.at(1).basis("L", "B")
+    assert restored and restored.field == "destination"

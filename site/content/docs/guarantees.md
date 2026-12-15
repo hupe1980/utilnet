@@ -9,12 +9,14 @@ search_title = "Order independence and cost on large utility networks"
 
 ## Any order, same answer
 
-Exports come in whatever order the database returns. utilnet's answers do not depend on it:
+For the same network state, utilnet returns consistent results regardless of
+element insertion order. Apply history edits in their recorded order.
 
-- the same connections, with the same basis: the strongest evidence of a pair wins, whichever end is seen first;
-- the same question ids, built from your ids alone, so saved answers replay on a new import;
-- the same order in every list: questions by consumers in doubt then id, sources by id, neighbours by id, candidates
-  by distance then id, feeder elements by steps from the source then id, accepted ids and separations by id.
+- Each pair keeps its strongest evidence.
+- Stable question ids let you review saved answers after an import.
+- Questions sort by consumers in doubt, candidates by distance and feeder members by steps from the source. Element ids break ties.
+
+`elements()` follows insertion order. `record_edits()` sorts each group by id without running inference.
 
 The tests shuffle invented networks and compare every answer, text for text. Thousands of generated networks (rings,
 sites, switches on cables, open sources, recorded links) are also built in shuffled orders, changed step by step, and

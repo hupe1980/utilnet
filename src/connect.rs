@@ -297,6 +297,13 @@ pub(crate) struct Contacts {
 }
 
 impl Contacts {
+    pub(crate) fn ends(self) -> Vec<(LineEnd, LineEnd)> {
+        let end = |last| if last { LineEnd::End } else { LineEnd::Start };
+        let mut result: Vec<_> = self.sides().map(|(x, y)| (end(x), end(y))).collect();
+        result.sort_unstable();
+        result
+    }
+
     pub(crate) fn sides(self) -> impl Iterator<Item = (bool, bool)> {
         let (a, b) = self.first;
         std::iter::once((a, b)).chain(self.both.then_some((!a, !b)))
@@ -797,7 +804,7 @@ impl Network {
         Some(Contacts::decode(mask, flip))
     }
 
-    fn recorded_sides(&self, i: usize, j: usize) -> Option<Contacts> {
+    pub(crate) fn recorded_sides(&self, i: usize, j: usize) -> Option<Contacts> {
         if self.recorded_contacts.is_empty() {
             return None;
         }
@@ -855,11 +862,7 @@ impl Network {
         } else {
             self.contacts_at(i, j)
         };
-        let end = |last| if last { LineEnd::End } else { LineEnd::Start };
-        let mut result: Vec<_> =
-            contacts.into_iter().flat_map(Contacts::sides).map(|(x, y)| (end(x), end(y))).collect();
-        result.sort_unstable();
-        Ok(result)
+        Ok(contacts.map(Contacts::ends).unwrap_or_default())
     }
 
     /// Add one possible target of a line end from a name in a source field.
@@ -904,6 +907,20 @@ impl Network {
             self.changed();
         }
         Ok(())
+    }
+
+    /// All (target id, source field) pairs at one end, in target id order.
+    /// Includes candidates hidden by a recorded link, separation or ambiguity.
+    pub fn named_targets(&self, line: &str, end: LineEnd) -> Result<Vec<(&str, &str)>, Error> {
+        let i = self.index_of(line)?;
+        if self.elements[i].role != Role::Line {
+            return Err(Error::InvalidReference(line.to_owned()));
+        }
+        let Some(names) = self.names.get(&(i, end)) else { return Ok(Vec::new()) };
+        let mut pairs: Vec<_> =
+            names.iter().map(|(&j, field)| (self.elements[j].id.as_str(), field.as_str())).collect();
+        pairs.sort_unstable();
+        Ok(pairs)
     }
 
     /// Withdraw every named candidate at this end and return the number of distinct targets removed.

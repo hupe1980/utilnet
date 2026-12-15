@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tokio_postgres::{Client, Config, GenericClient, NoTls, types::Json};
 use utilnet::{
-    Coord, Day, Edit, Element, Error, LinkRecord, Network, Role, StoreError, Version,
+    Coord, Day, Edit, Element, Error, LineEnd, LinkRecord, Network, Role, StoreError, Version,
     conformance::{Reply, Request, cases},
 };
 
@@ -26,10 +26,15 @@ async fn connect() -> Client {
 #[derive(Default)]
 struct Snapshot {
     elements: BTreeMap<String, Element>,
+    names: BTreeMap<(String, LineEnd, String), String>,
     links: BTreeMap<(String, String), LinkRecord>,
 }
 
 impl Snapshot {
+    fn element(&self, id: &str) -> Result<&Element> {
+        self.elements.get(id).ok_or_else(|| Error::UnknownId(id.into()).into())
+    }
+
     fn peers(&self, id: &str) -> impl Iterator<Item = &str> {
         self.links.keys().filter_map(move |(a, b)| {
             if a == id {
@@ -59,13 +64,54 @@ impl Snapshot {
                             }
                         }
                     }
+                    if self.names.keys().any(|(line, _, target)| {
+                        (line == &e.id && (e.role != Role::Line || e.recorded_only))
+                            || (target == &e.id
+                                && (matches!(e.role, Role::Line | Role::Container) || e.recorded_only))
+                    }) {
+                        return Err(Error::InvalidReference(e.id.clone()).into());
+                    }
                     self.elements.insert(e.id.clone(), e.clone());
                 }
                 Edit::Remove(id) => {
                     if self.elements.remove(id).is_none() && fresh {
                         return Err(Error::UnknownId(id.clone()).into());
                     }
+                    self.names.retain(|(line, _, target), _| line != id && target != id);
                     self.links.retain(|(a, b), _| a != id && b != id);
+                }
+                Edit::Name { line, end, target, field } => {
+                    let origin = self.element(line)?;
+                    let point = self.element(target)?;
+                    for e in [origin, point] {
+                        if e.role == Role::Container {
+                            return Err(Error::NotConnectable(e.id.clone()).into());
+                        }
+                    }
+                    if line == target {
+                        return Err(Error::ToItself(line.clone()).into());
+                    }
+                    if origin.role != Role::Line || origin.recorded_only || field.trim().is_empty() {
+                        return Err(Error::InvalidReference(line.clone()).into());
+                    }
+                    if point.role == Role::Line || point.recorded_only {
+                        return Err(Error::InvalidReference(target.clone()).into());
+                    }
+                    self.names
+                        .entry((line.clone(), *end, target.clone()))
+                        .and_modify(|prior| {
+                            if field < prior {
+                                prior.clone_from(field);
+                            }
+                        })
+                        .or_insert_with(|| field.clone());
+                }
+                Edit::ClearNames { line, end } => {
+                    let origin = self.element(line)?;
+                    if origin.role != Role::Line || origin.recorded_only {
+                        return Err(Error::InvalidReference(line.clone()).into());
+                    }
+                    self.names.retain(|(l, e, _), _| l != line || e != end);
                 }
                 Edit::Link(record) => {
                     let (a, b) = (&record.a, &record.b);
@@ -101,6 +147,9 @@ impl Snapshot {
         let mut n = Network::new();
         for e in self.elements.into_values() {
             n.add(e)?;
+        }
+        for ((line, end, target), field) in self.names {
+            n.name_end(&line, end, &target, field)?;
         }
         for link in self.links.into_values() {
             link.replay(&mut n)?;
@@ -145,9 +194,31 @@ async fn write(db: &mut Client, id: &str, edits: &[Edit], day: Day, base: Versio
     }
     let mut state = snapshot(&tx, id, day, v - 1).await?;
     let mut touched: BTreeSet<_> = edits.iter().flat_map(Edit::ids).collect();
+    let mut removed = BTreeSet::new();
+    let mut cleared = BTreeSet::new();
     for edit in edits {
-        if let Edit::Remove(who) = edit {
-            touched.extend(state.peers(who));
+        match edit {
+            Edit::Remove(id) => {
+                removed.insert(id);
+            }
+            Edit::ClearNames { line, end } => {
+                cleared.insert((line, *end));
+            }
+            _ => {}
+        }
+    }
+    if !removed.is_empty() {
+        for (a, b) in state.links.keys() {
+            if removed.contains(a) || removed.contains(b) {
+                touched.extend([a.as_str(), b.as_str()]);
+            }
+        }
+    }
+    if !removed.is_empty() || !cleared.is_empty() {
+        for (line, end, target) in state.names.keys() {
+            if removed.contains(line) || removed.contains(target) || cleared.contains(&(line, *end)) {
+                touched.extend([line.as_str(), target.as_str()]);
+            }
         }
     }
     let ids: Vec<_> = touched.into_iter().map(str::to_owned).collect();

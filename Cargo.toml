@@ -3,7 +3,7 @@ name = "utilnet"
 version.workspace = true
 edition = "2024"
 rust-version = "1.85"
-description = "Build utility network topology from GIS data, trace supply paths, detect loops and assess outage impact."
+description = "Build utility networks from GIS data, trace supply paths, assess outages and query network history."
 documentation = "https://docs.rs/utilnet"
 homepage = "https://hupe1980.github.io/utilnet/"
 repository = "https://github.com/hupe1980/utilnet"
@@ -34,4 +34,4 @@ missing_docs = "warn"
 members = ["python"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"

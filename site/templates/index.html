@@ -19,7 +19,7 @@
       "codeRepository": {{ config.extra.repository | json_encode | safe }},
       "programmingLanguage": ["Rust", "Python"],
       "runtimePlatform": "Rust {{ config.extra.msrv }} or newer, CPython 3.11 or newer",
-      "softwareVersion": {{ config.extra.version | json_encode | safe }},
+      "version": {{ config.extra.version | json_encode | safe }},
       "dateModified": {{ config.extra.reviewed | json_encode | safe }},
       "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "url": {{ (config.base_url ~ "/") | json_encode | safe }},
@@ -47,9 +47,9 @@
 <div class="wrap">
   <section class="hero">
     <div class="hero-text">
-    <p class="eyebrow">Rust and Python · MIT or Apache-2.0</p>
+    <p class="eyebrow">Open source · MIT or Apache-2.0</p>
     <h1>Utility network topology <span class="accent">from GIS data</span></h1>
-    <p class="lede">utilnet connects GIS points and lines into a traceable network. Find closed rings, review uncertain connections and see who loses supply after a cut.</p>
+    <p class="lede">utilnet connects GIS points and lines in Rust and Python. Trace supply paths, detect loops and see which customers lose supply after a cut.</p>
     <div class="cta">
       <a class="btn btn-primary" href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
       <a class="btn" href="{{ get_url(path='@/docs/questions.md') }}">Review connections</a>
@@ -86,12 +86,12 @@
   <div class="split">
     <section>
       <h2 id="connect">Check GIS connectivity</h2>
-      <p>Set <a href="{{ get_url(path='@/docs/connections.md') }}#reach-per-kind">snapping distances by object kind</a> and review unresolved line ends.</p>
+      <p>Recorded links take priority over <a href="{{ get_url(path='@/docs/connections.md') }}#named-references">named references</a>, then geometry. Review ambiguous ends before tracing.</p>
 {{ load_data(path="includes/snippet-connect.md", format="plain") | markdown | safe }}
     </section>
     <section>
       <h2 id="trace">Trace a supply path</h2>
-      <p>Find the source, affected customers and feeder boundaries.</p>
+      <p>Find the source and affected customers. <a href="{{ get_url(path='@/docs/records.md') }}">Query a historical snapshot</a> to trace an earlier state.</p>
 {{ load_data(path="includes/snippet-trace.md", format="plain") | markdown | safe }}
     </section>
   </div>

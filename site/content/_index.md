@@ -12,7 +12,7 @@ label = "elements in the street benchmark"
 
 [[extra.stats]]
 value = "2"
-label = "time dimensions (field day and record version)"
+label = "time dimensions for network history"
 
 [[extra.stats]]
 value = "0"
@@ -52,7 +52,11 @@ a = "Use consumers_behind for customers, count_behind for their combined weight 
 
 [[extra.faq]]
 q = "Can I trace the network before a correction?"
-a = "Yes. Ask MemoryStore for a field day at an earlier record version. Apply the same reach settings to each snapshot before comparing paths."
+a = "Use store.at(day, version) to rebuild the network as known at that revision. Restore the same reach and separations before comparing paths."
+
+[[extra.faq]]
+q = "How do I save a network without turning inferred connections into recorded links?"
+a = "Apply net.record_edits() to an empty store. It exports elements, named candidates and recorded pairs. Geometry is evaluated again when you trace."
 
 [[extra.faq]]
 q = "Does utilnet calculate power flow?"

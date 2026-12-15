@@ -22,7 +22,7 @@ text = "How a connection is known. A recorded link can carry attribution. An inf
 
 [[extra.terms]]
 term = "Candidate"
-text = "Something a line end could join: a point within reach, or another line. Exactly one is joined; several are a question listing at most eight, nearest first."
+text = "A point or line that a line end could join by name or geometry. Ambiguity questions show up to eight candidates."
 
 [[extra.terms]]
 term = "Consumer"
@@ -82,6 +82,10 @@ also = "dangle"
 text = "A line end that joins nothing. Often a plain end of a cable; the question is whether something belongs there."
 
 [[extra.terms]]
+term = "Named reference"
+text = "A source field that identifies a point at a line end. One eligible target wins over geometry. Use `named_targets` to inspect all matches."
+
+[[extra.terms]]
 term = "Open point"
 also = "normally open point, open switch, closed valve"
 text = "An element that blocks supply, such as an open switch or a closed valve. Tracing reaches the element and stops."
@@ -104,7 +108,7 @@ text = "The distance a line end may fall short of an object, set per kind. Use `
 [[extra.terms]]
 term = "Recorded connection"
 also = "explicit connectivity, association"
-text = "An explicit link from source data or a reviewer. Use `link_by` to include attribution. Recorded links take priority over geometry."
+text = "An explicit link from source data or a reviewer. Use `link_by` to include attribution. Recorded links take priority over names and geometry."
 
 [[extra.terms]]
 term = "Separation"
@@ -119,6 +123,10 @@ text = "Points drawn within a few millimetres of each other, such as PoP and OLT
 term = "Survey"
 also = "gap analysis, snapping-distance study"
 text = "For every line end, the nearest point of each kind, the nearest other line end and the nearest other line, with distances. Measured before reach is set; joins nothing."
+
+[[extra.terms]]
+term = "Snapshot"
+text = "The network on a field day using the edits known at a given record version. Read it with `store.at(day, version)`."
 
 [[extra.terms]]
 term = "Source"

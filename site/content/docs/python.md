@@ -92,23 +92,32 @@ elements concerned and a consumer count. Record a decision with `link(a, b, by="
 
 ## Historical reads
 
+`store.at(day, known=version)` reconstructs a field day using only edits known
+at that revision. Omit `known` for the latest revision.
+
 ```python
-from utilnet import Edit, Element, MemoryStore
+from utilnet import Edit, Element, MemoryStore, Network
+
+net = Network()
+net.add(Element.line("L", "cable", [(0, 0), (12, 0)]))
+net.add(Element.point("K", "device", "cabinet", (15, 0)))
+net.name_end("L", "end", "K", "to_cabinet")
 
 store = MemoryStore()
-switch = Element.point("K", "device", "switch", (10, 0))
-first = store.apply([Edit.put(switch)], effective_day=1, base=0)
-store.apply([Edit.remove("K")], effective_day=12, base=first)
-assert store.at(12, known=first).element("K") is not None
-assert store.at(12).element("K") is None
+first = store.apply(net.record_edits(), effective_day=1, base=0)
+store.apply([Edit.clear_names("L", "end")], effective_day=2, base=first)
+assert store.at(2, known=first).named_targets("L", "end") == [("K", "to_cabinet")]
+assert store.at(2).named_targets("L", "end") == []
 ```
 
-A stale write to a changed object raises `utilnet.Conflict`. Its `ids` list names the
-objects to review. See [records and schematics](@/docs/records.md) for time and layout rules.
-
-Use `Edit.link(a, b, by="survey")` or `Edit.link_ends(a, b, [("end", "start")], by="survey")`
-to keep the recorder and any end matches in `MemoryStore`. Replace a pair with
-`Edit.unlink` and a new link in the same `apply` call.
+- Use `record_edits()` once on a fresh store. Skip empty batches. Restore reach,
+  placements and review decisions separately, including separations before tracing.
+- To correct a field, submit `Edit.clear_names` and one `Edit.name_end` per match
+  in the same batch. `named_targets` includes candidates hidden by recorded links.
+- Use `Edit.link` or `Edit.link_ends` with `by="survey"` for attribution.
+  Replace a pair with `Edit.unlink` and a new link in one batch.
+- A stale write raises `utilnet.Conflict` if a touched id changed. Review
+  `ids` on the exception. See [conflict rules](@/docs/records.md#editing-and-conflicts).
 
 ## Inspect an ambiguous end
 

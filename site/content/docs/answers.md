@@ -65,7 +65,7 @@ answer to a question the new data no longer raise.
 
 ## Separate
 
-`separate(a, b)` removes the connection between two elements, recorded or inferred, and it is never inferred again.
+`separate(a, b)` removes the connection between two elements, recorded or inferred, and blocks inference until you link the pair.
 It narrows the choice rather than making one: an end with exactly one candidate left joins that one, with its
 evidence. With none left, it is a loose end. A joint of three touching ends keeps every pair
 but the separated one.
@@ -74,9 +74,9 @@ but the separated one.
 
 ## Who answered
 
-Use `link_by("C1", "K1", "answer:ana")` to keep the recorder’s name. When
-replaying a recorded pair, use `link_by` if `by` is present and `link` if it
-is absent. Calling `link` on an existing pair clears its attribution.
+Use `link_by("C1", "K1", "answer:ana")` to keep the recorder’s name. A plain
+`link` clears attribution and explicit end matches. Use
+[`record_edits()`](@/docs/records.md#start-a-record-from-a-network) to preserve both.
 
 ## Set open
 

@@ -6,8 +6,8 @@
   <circle cx="152" cy="134" r="9" fill="#fff"/>
   <circle cx="128" cy="158" r="9" fill="#fff"/>
   <text x="200" y="160" font-family="Helvetica, Arial, sans-serif" font-size="84" font-weight="700" fill="#fbfbfa">utilnet</text>
-  <text x="80" y="300" font-family="Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#fbfbfa">What is joined to what in a utility network</text>
-  <text x="80" y="372" font-family="Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#2dd4bf">— and how you know it, in Rust</text>
-  <text x="80" y="470" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#a1a1aa">connections with evidence · questions, not guesses · tracing · feeders</text>
-  <text x="80" y="520" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#a1a1aa">electricity · fibre · gas · water · heat · no I/O · WebAssembly</text>
+  <text x="80" y="300" font-family="Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#fbfbfa">Utility network topology from GIS data</text>
+  <text x="80" y="372" font-family="Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#2dd4bf">Rust and Python</text>
+  <text x="80" y="470" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#a1a1aa">Trace supply paths · Detect loops · Assess outage impact</text>
+  <text x="80" y="520" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#a1a1aa">Electricity · Fibre · Gas · Water · District heating</text>
 </svg>

@@ -217,11 +217,21 @@ fn difference(expected: &Network, mut actual: Network) -> Option<String> {
     if expected.iter_connections().any(|c| expected.end_contacts(c.a, c.b) != actual.end_contacts(c.a, c.b)) {
         return Some("end contacts".into());
     }
+    for line in expected.elements().filter(|e| e.role == Role::Line) {
+        for end in [crate::LineEnd::Start, crate::LineEnd::End] {
+            if expected.named_targets(&line.id, end) != actual.named_targets(&line.id, end) {
+                return Some(format!("named targets for {:?} {end:?}", line.id));
+            }
+        }
+    }
     if !actual.accepted().is_empty() {
         return Some("unexpected acceptance".into());
     }
     if !actual.separations().is_empty() {
         return Some("unexpected separation".into());
+    }
+    if expected.check() != actual.check() {
+        return Some("questions".into());
     }
     for e in expected.elements() {
         let id = &e.id;
@@ -459,6 +469,8 @@ pub fn cases() -> Vec<Case> {
                 read(10, 5, &[&new], &[]),
             ],
         ),
+        named_history(),
+        record_export(),
         scenario(
             "link-details",
             vec![
@@ -479,6 +491,87 @@ pub fn cases() -> Vec<Case> {
             ],
         ),
     ]
+}
+
+fn record_export() -> Case {
+    use crate::LineEnd::{End, Start};
+    let mut net = Network::new();
+    let line = |id: &str, y| Element::line(id, "line", vec![Coord::new(0., y), Coord::new(10., y)]);
+    let a = Element::point("A", Role::Source, "station", Coord::new(0., 0.));
+    let b = Element::point("B", Role::Device, "point", Coord::new(15., 0.));
+    for element in
+        [line("Z", 20.).recorded_only(), line("L", 0.), line("X", 10.).recorded_only(), b.clone(), a]
+    {
+        net.add(element).unwrap();
+    }
+    net.link_ends_by("Z", "X", &[(End, Start)], "survey").unwrap();
+    net.name_end("L", End, "B", "to").unwrap();
+    net.name_end("L", Start, "B", "from").unwrap();
+    net.link_by("L", "B", "").unwrap();
+    let clear = Edit::clear_names("L", End);
+    let initial = net.record_edits();
+    let mut steps = vec![
+        write(0, 0, initial),
+        Step::At(0, 1, Box::new(net.clone())),
+        write(1, 1, vec![Put(b)]),
+        refuse(2, 1, vec![clear.clone(), clear.clone()], StoreError::Conflict(vec!["B".into()])),
+        write(2, 2, vec![clear.clone(), Edit::name_end("L", End, "A", "replacement"), clear]),
+    ];
+    net.clear_names("L", End).unwrap();
+    steps.push(Step::At(2, 3, Box::new(net)));
+    scenario("record-export", steps)
+}
+
+fn named_history() -> Case {
+    use crate::LineEnd::End;
+    let line = Element::line("L", "line", vec![Coord::new(0., 0.), Coord::new(10., 0.)]);
+    let a = Element::point("A", Role::Consumer, "house", Coord::new(10., 0.));
+    let b = Element::point("B", Role::Source, "station", Coord::new(15., 0.));
+    let name = || Edit::name_end("L", End, "B", "to");
+    let clear = || Edit::clear_names("L", End);
+    let at = |v, targets: &[&str], linked| {
+        let mut net = Network::new();
+        for e in [&line, &b, &a] {
+            net.add(e.clone()).unwrap();
+        }
+        for target in targets {
+            net.name_end("L", End, target, "to").unwrap();
+        }
+        if linked {
+            net.link("L", "A").unwrap();
+        }
+        Step::At(10, v, Box::new(net))
+    };
+    let invalid = |id: &str| StoreError::Invalid(Error::InvalidReference(id.into()));
+    scenario(
+        "named-ends",
+        vec![
+            write(0, 0, vec![Put(line.clone()), Put(a.clone()), Put(b.clone())]),
+            refuse(1, 1, vec![Edit::name_end("L", End, "?", "to")], Error::UnknownId("?".into()).into()),
+            refuse(1, 1, vec![Put(line.clone().recorded_only()), name()], invalid("L")),
+            refuse(1, 1, vec![Put(b.clone().recorded_only()), name()], invalid("B")),
+            write(10, 1, vec![Edit::name_end("L", End, "B", "z"), name()]),
+            refuse(5, 2, vec![Put(b.clone().recorded_only())], invalid("B")),
+            refuse(10, 2, vec![Put(line.clone().recorded_only())], invalid("L")),
+            read(9, 2, &[&line, &a, &b], &[]),
+            at(2, &["B"], false),
+            write(10, 2, vec![Edit::link("L", "A")]),
+            at(3, &["B"], true),
+            write(10, 3, vec![Unlink("L".into(), "A".into())]),
+            at(4, &["B"], false),
+            write(10, 4, vec![Edit::name_end("L", End, "A", "to")]),
+            at(5, &["B", "A"], false),
+            write(10, 5, vec![Put(b.clone())]),
+            refuse(10, 5, vec![clear()], StoreError::Conflict(vec!["B".into()])),
+            write(10, 6, vec![clear(), name()]),
+            refuse(10, 6, vec![Put(a.clone())], StoreError::Conflict(vec!["A".into()])),
+            at(7, &["B"], false),
+            write(10, 7, vec![Remove("B".into()), Put(b.clone())]),
+            refuse(10, 7, vec![Put(line.clone())], StoreError::Conflict(vec!["L".into()])),
+            at(8, &[], false),
+            at(2, &["B"], false),
+        ],
+    )
 }
 
 /// Run every case in order. Collect the first mismatch per failing case.

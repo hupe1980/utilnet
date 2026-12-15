@@ -356,6 +356,9 @@ impl Network {
         let ends = py.detach(|| self.0.end_contacts(a, b)).map_err(error)?;
         Ok(ends.into_iter().map(|(x, y)| (x.as_str(), y.as_str())).collect())
     }
+    fn named_targets(&self, line: &str, end: &str) -> PyResult<Vec<(&str, &str)>> {
+        self.0.named_targets(line, parse_end(end)?).map_err(error)
+    }
     fn clear_names(&mut self, line: &str, end: &str) -> PyResult<usize> {
         self.0.clear_names(line, parse_end(end)?).map_err(error)
     }
@@ -482,6 +485,10 @@ impl Network {
             Review::Absent => "absent",
         }
     }
+    /// Current elements, named candidates and recorded links for an empty store.
+    fn record_edits(&self, py: Python<'_>) -> Vec<Edit> {
+        py.detach(|| self.0.record_edits().into_iter().map(Edit).collect())
+    }
     /// Count all connections without constructing hops.
     fn connection_count(&self, py: Python<'_>) -> usize {
         py.detach(|| self.0.connection_count())
@@ -574,6 +581,14 @@ impl Edit {
     #[staticmethod]
     fn put(element: &Element) -> Self {
         Self(utilnet::Edit::Put(element.0.clone()))
+    }
+    #[staticmethod]
+    fn name_end(line: String, end: &str, target: String, field: String) -> PyResult<Self> {
+        Ok(Self(utilnet::Edit::name_end(line, parse_end(end)?, target, field)))
+    }
+    #[staticmethod]
+    fn clear_names(line: String, end: &str) -> PyResult<Self> {
+        Ok(Self(utilnet::Edit::clear_names(line, parse_end(end)?)))
     }
     #[staticmethod]
     fn remove(id: String) -> Self {

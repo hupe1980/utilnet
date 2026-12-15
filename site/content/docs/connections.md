@@ -100,6 +100,10 @@ pair with `separate` or confirm a match with `link`. When no eligible reference
 remains, the drawing rules apply. If several fields name the same target, the
 lexically first field supplies the evidence.
 
+Use `named_targets(line, end)` to inspect every target and its field in id order,
+including hidden matches. [Save references in a record](@/docs/records.md#named-ends)
+to reproduce them at an earlier revision.
+
 To replace a field, call `clear_names(line, end)` and then `name_end` for
 each new match. The return value counts distinct targets removed. A second
 clear returns zero. The opposite end, recorded links and separations remain
@@ -325,8 +329,8 @@ inference can still connect free ends to other elements. A plain `link` or
 in the direction requested, with the start of `a` first. It returns an
 empty list for a plain recorded link, an interior tap or an unconnected
 pair. `basis(a, b)` distinguishes those cases. Connection exports and
-route hops retain one shared basis for the pair. Save the recorded matches
-alongside the pair when exporting a network for replay.
+route hops retain one shared basis for the pair. [Export a record](@/docs/records.md#start-a-record-from-a-network)
+with `record_edits()` to preserve explicit end matches.
 
 ## Place is not connection
 

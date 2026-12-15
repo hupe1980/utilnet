@@ -1,6 +1,6 @@
 //! Repeated record operations on invented networks. Run with cargo run --release --example history.
 use std::{hint::black_box, time::Instant};
-use utilnet::{Coord, Edit, Element, MemoryStore, Role, Store};
+use utilnet::{Coord, Edit, Element, LineEnd, MemoryStore, Role, Store};
 
 fn put(i: usize, kind: &str) -> Edit {
     Edit::Put(Element::point(i.to_string(), Role::Device, kind, Coord::new(i as f64, 0.)))
@@ -51,6 +51,18 @@ fn main() {
             black_box(s.at(1, version).unwrap());
         });
     }
+    let mut plans = edits.clone();
+    plans.push(Edit::Put(Element::line("L", "line", vec![Coord::new(0., 0.), Coord::new(1., 0.)])));
+    plans.extend((0..n).map(|i| Edit::name_end("L", LineEnd::End, i.to_string(), "to")));
+    let mut named = MemoryStore::new();
+    let version = named.apply(&plans, 0, 0).unwrap();
+    measure("named snapshot", || {
+        black_box(named.at(0, version).unwrap());
+    });
+    let snapshot = named.at(0, version).unwrap();
+    measure("record export", || {
+        black_box(snapshot.record_edits());
+    });
     let rejected = [put(0, "change"), Edit::Remove("missing".into())];
     measure("reject last", || {
         assert!(s.apply(&rejected, 2, linked).is_err());

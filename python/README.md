@@ -68,9 +68,28 @@ A plain `link` clears the end details. `separate` removes the whole pair.
 Call `net.check(limit=10)` for the highest-priority
 questions or `net.connections(limit=20)` for the first 20 pairs in ID order.
 
-Use `Edit.link(a, b, by="survey")` or `Edit.link_ends(a, b, [("end", "start")], by="survey")`
-to keep the recorder and any end matches in `MemoryStore`. Replace a pair with
-`Edit.unlink` and a new link in the same `apply` call.
+## Network history
+
+Start an empty store with `record_edits()`. Query a field day at a specific
+revision with `at(day, known=version)`. Omit `known` for the latest revision.
+
+```python
+from utilnet import Edit, Element, MemoryStore, Network
+
+net = Network()
+net.add(Element.line("L", "cable", [(0, 0), (12, 0)]))
+net.add(Element.point("K", "device", "cabinet", (15, 0)))
+net.name_end("L", "end", "K", "to_cabinet")
+
+store = MemoryStore()
+first = store.apply(net.record_edits(), effective_day=1, base=0)
+store.apply([Edit.clear_names("L", "end")], effective_day=2, base=first)
+assert store.at(2, known=first).named_targets("L", "end") == [("K", "to_cabinet")]
+assert store.at(2).named_targets("L", "end") == []
+```
+
+The batch includes elements, named candidates and recorded links. Save reach,
+placements and review decisions separately. Reapply separations before tracing.
 
 [Python examples](https://hupe1980.github.io/utilnet/docs/python/) ·
 [Historical records](https://hupe1980.github.io/utilnet/docs/records/) ·

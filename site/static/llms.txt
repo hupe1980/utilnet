@@ -2,14 +2,16 @@
 
 > utilnet builds utility network topology from projected GIS geometry in Rust and Python. It traces supply paths, explains connections and flags unresolved line ends.
 
-Install with `cargo add utilnet` or `python -m pip install utilnet`. Coordinates are in metres. Recorded connections take priority over inferred connections.
+Install with `cargo add utilnet` or `python -m pip install utilnet`. Coordinates are in metres. Recorded links take priority over named references, then geometry.
 
 Use `path(a, b)` for the fewest steps, `path_with_basis` for evidence, `loops()` for independent cycles and `bypassed_open_points()` for openings with alternate routes.
+
+Use `net.record_edits()` to start an empty store with elements, named candidates and recorded links. Restore reach, placements and review decisions separately. Query a snapshot with `store.at(day, version)`.
 
 ## Docs
 
 - [Python](https://hupe1980.github.io/utilnet/docs/python/) includes typed examples for tracing, review and scoring.
-- [Records and schematics](https://hupe1980.github.io/utilnet/docs/records/) covers field days, record versions, end matches and layout.
+- [Records and schematics](https://hupe1980.github.io/utilnet/docs/records/) covers historical snapshots, named ends, recorded joints and layout.
 - [Getting started](https://hupe1980.github.io/utilnet/docs/getting-started/): install, elements, set_reach, check, trace, errors
 - [How it works](https://hupe1980.github.io/utilnet/docs/how-it-works/): why GIS exports lose connectivity, five roles for every sector, open points, parts, feeders, dominators
 - [Connections and evidence](https://hupe1980.github.io/utilnet/docs/connections/) explains recorded joints, named references, geometric evidence and JSON attribution.

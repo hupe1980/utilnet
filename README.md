@@ -32,31 +32,24 @@ fn main() -> Result<(), utilnet::Error> {
     net.add(Element::line("C1", "NAYY 4x150", vec![Coord::new(1.2, 0.0), Coord::new(80.0, 0.0)]))?;
     net.add(Element::point("H1", Role::Consumer, "house", Coord::new(80.0, 0.0)).with_weight(6))?;
 
-    // A cable stops at a station's wall, so a station is reached within 2 m; a house only by touch.
+    // Allow a 2 m gap at the station. Houses must touch the cable.
     net.set_reach(Reach::new().object("station", 2.0));
 
-    assert!(net.check().is_empty()); // nothing left open
+    assert!(net.check().is_empty());
     assert_eq!(net.sources_of("H1")?, ["S1"]);
     assert_eq!(net.path_to_source("H1")?, Some(vec!["H1", "C1", "S1"]));
     assert_eq!(net.path("S1", "H1")?.unwrap(), ["S1", "C1", "H1"]);
     assert!(net.loops().is_empty());
     assert_eq!(net.connection_count(), 2);
-    assert_eq!(net.connection_window(0, 1).next().unwrap().b, "H1");
     assert_eq!(net.elements_behind("C1")?, ["C1", "H1"]);
-    assert_eq!(net.path_to_source_with_basis("H1")?.unwrap().len(), 2);
     assert_eq!(net.count_behind("C1")?, 6); // six flats hang on C1
     assert!(net.feeders()[0].is_complete());
     Ok(())
 }
 ```
 
-Use `net.iter_connections()` to borrow every pair in ID order. With `serde`,
-[export connections and path hops as JSON](https://hupe1980.github.io/utilnet/docs/connections/#connection-json).
-Use `link_by` to include attribution. A plain `link` omits `by`.
-
-For historical records, use `Edit::link_by` or `Edit::link_ends_by`. A `MemoryStore`
-snapshot preserves the recorder and explicit end matches. Replace an existing pair
-with `Edit::Unlink` and a new link in one batch.
+Use [connection evidence](https://hupe1980.github.io/utilnet/docs/connections/) to see why a pair is joined.
+Recorded links take priority over named references, then geometry.
 
 ## Python
 
@@ -128,14 +121,15 @@ See [point-to-point routes and rings](https://hupe1980.github.io/utilnet/docs/tr
 | Trace between any two elements | `path`, `path_with_basis` |
 | Record and inspect line ends | `link_ends`, `link_ends_by`, `end_contacts` |
 | Inspect rings and alternative routes | `loops`, `bypassed_open_points` |
-| Resolve a plan reference before geometry | `name_end`, `clear_names` |
+| Resolve a plan reference before geometry | `name_end`, `named_targets`, `clear_names` |
 | Model fibres, ports and splices | `recorded_only`, `place`, `link`, `contents`, `within` |
 | Measure gaps before setting a reach per kind | `survey`, `set_reach` |
 | Inspect a connection or a supply path | `basis`, `path_to_source_with_basis` |
 | Review ambiguous connections | `check`, `link`, `separate`, `accept`, `review` |
 | Compare inferred pairs with independent labels | `score` |
 | Identify outages and feeder boundaries | `elements_behind`, `consumers_behind`, `feeders` |
-| Rebuild a snapshot by field day and record version | `MemoryStore`, `at` |
+| [Start a record](https://hupe1980.github.io/utilnet/docs/records/#start-a-record-from-a-network) and query its history | `record_edits`, `Store::apply`, `at` |
+| [Correct a named end](https://hupe1980.github.io/utilnet/docs/records/#named-ends) | `Edit::clear_names`, `Edit::name_end` |
 | Lay out symbols without changing geometry | `schematic` |
 
 The Rust core has no required dependencies and builds for WebAssembly. Your application

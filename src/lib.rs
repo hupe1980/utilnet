@@ -33,7 +33,7 @@
 //! |---|---|
 //! | Build | [`Network::add`] with [`Element::point`], [`Element::line`], [`Element::container`] |
 //! | Measure | [`Network::survey`] measures gaps by object kind |
-//! | Resolve | [`Network::name_end`] for field references, [`Element::recorded_only`] for isolated terminals |
+//! | Resolve | [`Network::name_end`] and [`Network::named_targets`] for field references, [`Element::recorded_only`] for isolated terminals |
 //! | Inspect | [`Network::path`], [`Network::path_with_basis`], [`Network::loops`], [`Network::bypassed_open_points`] |
 //! | Infer | [`Network::set_reach`]: a [`Reach`] per kind of object, [sites](Reach::sites) (listed by [`Network::sites`]), kinds lines pass [through](Reach::through) |
 //! | Joints | [`Network::link_ends`], [`Network::link_ends_by`], [`Network::end_contacts`] |
@@ -43,7 +43,7 @@
 //! | Answer | [`Network::accept`], [`Network::separate`], [`Network::set_open`]; saved with [`Network::accepted`] and [`Network::separations`] |
 //! | Trace | [`Network::sources_of`], [`Network::path_to_source`], [`Network::consumers_behind`], [`Network::count_behind`] |
 //! | Explain | [`Network::basis`], [`Network::path_to_source_with_basis`], [`Network::elements_behind`] |
-//! | History | [`Store`], [`MemoryStore`], [`conformance::run`], [`conformance::verify`] |
+//! | History | [`Network::record_edits`], [`Store`], [`MemoryStore`], [`conformance::run`], [`conformance::verify`] |
 //! | Draw | [`Network::schematic`] |
 //! | Hand on | [`Network::feeders`]: each [`Feeder`] with its sources, elements and open points |
 //!
@@ -510,9 +510,9 @@ impl Network {
     /// Records a connection the source data state, such as an explicit terminal pair or an answer to
     /// a [`Question`].
     ///
-    /// A recorded connection is never replaced by an inferred one: inference leaves a line's end alone where that
-    /// line has a recorded connection. Another line drawn to the same place is still joined by the drawing. Linking a pair lifts its [separation](Network::separate): the later answer
-    /// wins. To say who or what recorded it, use [`link_by`](Network::link_by).
+    /// Recorded links take priority over names and geometry at the covered end.
+    /// Linking lifts a [separation](Network::separate) and clears earlier attribution
+    /// and end matches for the pair. Use [Self::link_by] to include the recorder.
     pub fn link(&mut self, a: &str, b: &str) -> Result<(), Error> {
         self.record(a, b, None)
     }

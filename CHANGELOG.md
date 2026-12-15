@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0 (2026-12-15)
+
+- Start a fresh store with `Network::record_edits()` in Rust or `net.record_edits()` in Python. The batch includes elements, named candidates and recorded links with attribution and end matches.
+- Save and clear named ends with `Edit::name_end` and `Edit::clear_names`. Inspect candidates with `named_targets` even when a recorded link wins.
+- Check each affected group of neighbours once per batch during conflict detection.
+
+### Breaking change for store adapters
+
+Handle `Edit::Name` and `Edit::ClearNames`. Track both participants, including peers affected by a clear or removal. Run the `named-ends` and `record-export` conformance cases.
+
 ## 0.10.0 (2026-12-15)
 
 ### Tracing and connectivity

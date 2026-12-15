@@ -1,16 +1,16 @@
 +++
 title = "Records and schematics"
-description = "Rebuild utility network history by field day and record version. Inspect recorded joints, verify a store and draw a schematic."
+description = "Query utility network history, export recorded links and named ends, and draw network schematics."
 weight = 45
 
 [extra]
-search_title = "Network history, bitemporal records and schematics"
+search_title = "Utility network history and bitemporal snapshots"
 +++
 
 ## What did we know on the day?
 
-A reviewer learns today that a switch was already open on day 12. The field day tells us
-when it changed. The record version tells us when we learnt about it.
+Use `store.at(day, version)` to trace the network as it was known at a specific revision.
+The field day tells you when a switch opened. The version tells you when someone recorded it.
 
 ```rust
 use utilnet::{Coord, Edit, Element, MemoryStore, Role, Store};
@@ -38,18 +38,54 @@ assert_eq!(map["S"], Coord::new(0., 0.));
 
 Choose one calendar for field days, for instance days since 1970. Version zero is empty.
 Both cutoffs are inclusive. Read the current cutoff with `head()`. A correction applies
-until the next scheduled change of that object. The newest visible revision wins on a tie.
+until the next scheduled change of that object. Edits on the same day run in version order.
+
+## Start a record from a network
+
+Use `record_edits()` to seed an empty store from a network you already built.
+It copies the elements, all current named candidates and recorded pairs. It
+preserves recorder names and explicit end matches without running inference.
+A drawing match stays inferred, so a later redraw can change it.
+
+```rust
+use utilnet::{Coord, Element, LineEnd::End, MemoryStore, Network, Role, Store};
+
+let mut net = Network::new();
+net.add(Element::line("L", "cable", vec![Coord::new(0., 0.), Coord::new(10., 0.)]))?;
+net.add(Element::point("K", Role::Device, "cabinet", Coord::new(15., 0.)))?;
+net.name_end("L", End, "K", "destination")?;
+net.link_by("L", "K", "survey")?;
+
+let mut book = MemoryStore::new();
+let first = book.apply(&net.record_edits(), 1, 0)?;
+let saved = book.at(1, first)?;
+assert_eq!(saved.named_targets("L", End)?, [("K", "destination")]);
+assert_eq!(saved.record_edits(), net.record_edits());
+# Ok::<(), utilnet::StoreError>(())
+```
+
+The batch orders elements by id, candidates by line, end and target, then links
+by ascending pair. It includes hidden candidates, even those excluded by
+`separate`. **Reapply separations before tracing** if the drawing depends on them.
+Keep reach, placements, review decisions and earlier revisions separately.
+An empty network yields no edits, so skip `apply` in that case. Use ordinary
+edits for changes to an existing record.
 
 ## Editing and conflicts
 
-Pass an ordered batch and the version you edited. Use `Put` to insert or replace a whole
-element. `Remove` drops its recorded links. `Link` and `Unlink` operate on undirected pairs.
-Removing a record can reveal a connection inferred from the drawing.
+Pass an ordered batch and the version you edited to `apply`.
 
-A stale write to a changed id returns `StoreError::Conflict(ids)`. Link edits touch both
-endpoints. Disjoint edits can proceed. Review conflicts before submitting a fresh batch.
-A rejected batch leaves the version and all snapshots unchanged. This includes a backdated
-deletion that would break a scheduled link.
+| Edit | Effect | IDs checked for conflicts |
+|---|---|---|
+| `Put` | Insert or replace an element | Element |
+| `Remove` | Drop the element and its links and references | Element and all recorded or named peers |
+| `Link`, `Unlink` | Add or remove a recorded pair | Both endpoints |
+| `Name` | Add a candidate at one line end | Line and target |
+| `ClearNames` | Withdraw candidates at one end | Line and all withdrawn targets |
+
+If any of these ids changed since your version, `StoreError::Conflict(ids)` lists them.
+Disjoint edits can proceed. A failed batch leaves the history unchanged, including
+when a backdated deletion would invalidate a scheduled link or name.
 
 ## Preserving recorded joints
 
@@ -80,17 +116,57 @@ A second create on a live pair fails. Unlink and recreate it in one batch to rep
 the entire record, including attribution. Unlink explicit joints before changing a
 line to another role. A scheduled link supersedes an earlier correction on its field day.
 
-Snapshots retain recorded end matches, recorder names and `recorded_only` flags.
-Keep named candidates, placements and review decisions separately. Set the same
-reach on each snapshot to compare traces.
+Set the same reach on each snapshot before comparing traces.
+
+## Named ends
+
+Save each matching point from the plan with `Edit::name_end`. The point and line
+must already exist when the edit runs, even within a batch. A recorded joint
+takes priority at that end. Unlinking it reveals the plan reference again.
+
+```rust
+use utilnet::{Coord, Edit, Element, LineEnd::End, MemoryStore, Role, Store};
+
+let mut book = MemoryStore::new();
+let first = book.apply(&[
+    Edit::Put(Element::line("L", "cable", vec![Coord::new(0., 0.), Coord::new(10., 0.)])),
+    Edit::Put(Element::point("A", Role::Device, "cabinet", Coord::new(10., 0.))),
+    Edit::Put(Element::point("B", Role::Device, "cabinet", Coord::new(15., 0.))),
+    Edit::name_end("L", End, "B", "destination"),
+], 1, 0)?;
+let corrected = book.apply(&[
+    Edit::clear_names("L", End),
+    Edit::name_end("L", End, "A", "destination"),
+], 2, first)?;
+let original = book.at(2, first)?;
+assert_eq!(original.named_targets("L", End)?, [("B", "destination")]);
+assert_eq!(original.path("L", "B")?, Some(vec!["L", "B"]));
+assert_eq!(book.at(2, corrected)?.named_targets("L", End)?, [("A", "destination")]);
+# Ok::<(), utilnet::StoreError>(())
+```
+
+Adding another target without clearing raises a conflict question when the end is
+uncovered. For the same target, the lexically first field wins. Clear and resupply
+all candidates to replace a field. Clearing an empty end succeeds. A compatible
+`Put` retains references. Withdraw them before changing the line to a point,
+changing the target to a line or marking either participant `recorded_only`.
+Removing and recreating an id starts with no references.
+
+With `serde`, the correction above serializes as follows.
+
+```json
+[
+  {"clear_names":{"line":"L","end":"end"}},
+  {"name":{"line":"L","end":"end","target":"A","field":"destination"}}
+]
+```
 
 ## Storage costs
 
-The in-memory store keeps roles and neighbours for the latest field state. Writes at or after the maximum
-committed day check just the edits and affected links. A failed operation rolls back the batch.
-Earlier corrections rebuild that state and validate later operations before publication.
-Reads replay visible edits in field order. Memory grows with the log, changed ids and live graph.
-Batch imports when all edits should share one revision.
+`MemoryStore` keeps the full log and indexes current neighbours. Appends check
+affected peers once per group. Backdated corrections rebuild the index and
+validate later edits. Reads replay visible edits. Batch changes that belong
+in one revision.
 
 ## Testing another store
 
@@ -100,10 +176,10 @@ Implement `Store` and pass a factory for a fresh isolated network to the same su
 utilnet::conformance::run(utilnet::MemoryStore::new);
 ```
 
-The suite checks visible history, conflicts, rollback, link lifetime, recorder names,
-end matches and isolation from inference. For raw intervals, test the database constraint directly. For the same network and key,
-two rows must never overlap in both field time and record time. Serialize conflict checks
-and publication in one transaction.
+The suite checks history, conflicts, rollback, attribution, end matches, named
+candidates and questions. Serialize conflict checks and publication in one
+transaction. For interval tables, also test that rows for the same key never
+overlap in both field and record time.
 
 For a report covering every case, use `verify`. A failure identifies the case, one-based
 step, operation and mismatch. Adapter error messages and unexpected ids stay out of the report.
@@ -167,11 +243,9 @@ journal, including concurrent writes, rollback and visibility after reconnect.
 
 ## Schematics
 
-`schematic(&["K"])` frees only K. Pass all ids to lay out the whole network, or an empty
-slice to keep geographic positions. Points keep their coordinates and lines use the
-midpoint of their ends. Draw a symbol at each returned position and connect the symbols
-using `connections()`. A spring layout pulls connected symbols together and pushes
-nearby symbols apart. It uses a ten-unit target spacing and bounded local work.
-Labels may still overlap. Positions are illustrative and never change inference.
-The input network still requires valid geometry. Marking a position as unreliable only
-affects this drawing, so check the inferred joins before using a trace.
+`schematic(&["K"])` moves only K. Pass all ids to lay out the whole network
+or an empty slice to keep geographic positions. Lines use the midpoint of
+their ends. Draw symbols at the returned positions and connect them with
+`connections()`. Layout leaves inference unchanged. Labels may overlap.
+
+Check inferred joins before tracing elements with unreliable coordinates.
