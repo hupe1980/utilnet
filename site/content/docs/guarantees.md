@@ -28,12 +28,12 @@ limits retained details, while inference still considers all eligible candidates
 
 | On a street of 484,001 elements (22,000 sections) | Median of three release runs on Apple M4 Pro |
 |---|---|
-| `survey` every line end within 5 m | 602 ms |
-| infer the connections (first read after `set_reach`) | 573 ms |
-| `check` | 86 ms |
-| `accept` 22,000 saved answers, then `check` | 3.8 ms |
-| `feeders` | 28 ms |
-| `count_behind` for every element | 34 ms |
+| `survey` every line end within 5 m | 607 ms |
+| infer the connections (first read after `set_reach`) | 470 ms |
+| `check` | 95 ms |
+| `accept` 22,000 saved answers, then `check` | 4.5 ms |
+| `feeders` | 30 ms |
+| `count_behind` for every element | 36 ms |
 
 Construction is timed separately. To reproduce, run `cargo run --release --example street -- 22000`.
 
@@ -43,9 +43,18 @@ Inference, tracing and questions are worked out on the first read after a change
 
 | Call | Inference | Tracing and questions |
 |---|---|---|
-| `add`, `link`, `link_by`, `separate`, `set_reach` | again | again |
+| `add`, `link`, `link_by`, `link_ends`, `link_ends_by`, `separate`, `set_reach` | again | again |
+| `name_end`, `clear_names` when candidates change | again | again |
 | `set_open` | kept | again |
 | `accept`, `reopen`, `place` | kept | kept |
+
+Direct routes use a pair lookup and skip building the trace index. With no
+open elements the bypass query skips inference entirely. Longer routes use breadth-first search
+with linear worst-case time and space in the piece graph. Closed endpoints in
+different parts return immediately. Ring detection builds a spanning forest and
+walks each independent cycle. Its cost includes ordering and the total size of
+the witnesses, which can exceed the number of connections in a dense mesh.
+The review pass skips cycle detection in parts with fewer than two feeds.
 
 After inference, `connection_count()` takes constant time. The first nonempty
 connection window sorts one index per connection by endpoint rank. For E pairs
@@ -81,7 +90,7 @@ assert_eq!((reach.tp, reach.loose, reach.negatives), (1, 0, 0));
 
 The second argument holds independently confirmed non-joins. Each unordered
 pair counts once. Contradictions fail even for recorded or unmapped pairs.
-Missing ids, self-pairs, containers and ends on non-lines contribute to
+Missing ids, self-pairs, containers, ineligible recorded-only inputs and ends on non-lines contribute to
 `excluded`. An empty end list skips end evaluation. An ambiguous end and a
 missed pair can describe the same event, so keep those counts separate.
 

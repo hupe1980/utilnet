@@ -1,4 +1,4 @@
-//! Finding the connections that only the drawing shows.
+//! Finding connections from named references and the drawing.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::check::{Question, QuestionKind};
 use crate::geom::{Grid, along_segment, to_line, to_segment};
 use crate::index::{NONE, find};
-use crate::{Ambiguity, Coord, LineEnd, Link, Near, Nearest, Network, Role, Shape};
+use crate::{Ambiguity, Coord, Error, LineEnd, Link, Near, Nearest, Network, Role, Shape};
 
 /// How close two ends must be to touch: one millimetre, the precision of a drawing.
 pub const TOUCH: f64 = 0.001;
@@ -34,19 +34,20 @@ pub enum Basis {
         #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
         by: Option<String>,
     },
-    /// Inferred from the drawing.
+    /// Inferred from a reference or the drawing.
     Inferred(Evidence),
 }
 
 impl Basis {
-    /// Recorded, then touch, on the line, near an object, near a line; within one kind the shorter distance.
+    /// Recorded, named, then geometry. Within one geometric kind prefer the shorter distance.
     fn rank(&self) -> (u8, f64) {
         match self {
             Basis::Recorded { .. } => (0, 0.0),
-            Basis::Inferred(Evidence::Touch) => (1, 0.0),
-            Basis::Inferred(Evidence::OnLine) => (2, 0.0),
-            Basis::Inferred(Evidence::NearObject { metres }) => (3, *metres),
-            Basis::Inferred(Evidence::NearLine { metres }) => (4, *metres),
+            Basis::Inferred(Evidence::Named { .. }) => (1, 0.0),
+            Basis::Inferred(Evidence::Touch) => (2, 0.0),
+            Basis::Inferred(Evidence::OnLine) => (3, 0.0),
+            Basis::Inferred(Evidence::NearObject { metres }) => (4, *metres),
+            Basis::Inferred(Evidence::NearLine { metres }) => (5, *metres),
         }
     }
 
@@ -62,6 +63,12 @@ impl Basis {
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", serde(tag = "evidence", rename_all = "kebab-case", deny_unknown_fields))]
 pub enum Evidence {
+    /// A unique target identified by [`Network::name_end`], independent of drawing distance.
+    Named {
+        /// The nonblank source field used to resolve the target.
+        #[cfg_attr(feature = "serde", serde(with = "name_field"))]
+        field: String,
+    },
     /// The end of a line lies within [`TOUCH`] of exactly one point, of a point of a [site](Reach::sites), or of
     /// other lines' ends.
     #[cfg_attr(feature = "serde", serde(deserialize_with = "no_evidence_fields"))]
@@ -82,6 +89,26 @@ pub enum Evidence {
         #[cfg_attr(feature = "serde", serde(with = "distance"))]
         metres: f64,
     },
+}
+
+#[cfg(feature = "serde")]
+mod name_field {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    fn checked(field: &str) -> Result<(), &'static str> {
+        if field.trim().is_empty() { Err("name field must not be blank") } else { Ok(()) }
+    }
+
+    pub(super) fn serialize<S: Serializer>(field: &str, s: S) -> Result<S::Ok, S::Error> {
+        checked(field).map_err(serde::ser::Error::custom)?;
+        s.serialize_str(field)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        let field = String::deserialize(d)?;
+        checked(&field).map_err(D::Error::custom)?;
+        Ok(field)
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -248,6 +275,9 @@ pub(crate) struct Inference {
     /// Inferred connections; never a recorded pair.
     pub(crate) links: Vec<Link>,
     pub(crate) pairs: HashMap<(usize, usize), usize>,
+    /// Inferred line-to-line contacts, in element rank order. Opposite observations
+    /// of the same joint coalesce before projecting to one public pair.
+    contacts: HashMap<(usize, usize), u8>,
     /// The line ends that could not be settled.
     pub(crate) questions: Vec<Question>,
     /// The sites: two to `CANDIDATES` points each, by id, ordered by their first member.
@@ -257,6 +287,45 @@ pub(crate) struct Inference {
     /// Where an inferred partner meets a line, in metres from the line's start, keyed (line, partner); only when
     /// kinds are passed through.
     pub(crate) along: HashMap<(usize, usize), f64>,
+}
+
+/// At most two independent contacts between the ends of two lines.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Contacts {
+    pub(crate) first: (bool, bool),
+    pub(crate) both: bool,
+}
+
+impl Contacts {
+    pub(crate) fn sides(self) -> impl Iterator<Item = (bool, bool)> {
+        let (a, b) = self.first;
+        std::iter::once((a, b)).chain(self.both.then_some((!a, !b)))
+    }
+}
+
+pub(crate) fn valid_ends(ends: &[(LineEnd, LineEnd)]) -> bool {
+    match ends {
+        [_] => true,
+        [(x, y), (u, v)] => x != u && y != v,
+        _ => false,
+    }
+}
+
+fn contact_bit(left: bool, right: bool) -> u8 {
+    1 << (2 * u8::from(left) + u8::from(right))
+}
+
+impl Contacts {
+    fn decode(mask: u8, flip: bool) -> Self {
+        // Bits in start/start, start/end, end/start, end/end order.
+        // Overlapping tolerances cannot establish two independent joints.
+        let bit = mask.trailing_zeros();
+        let (left, right) = (bit >= 2, bit % 2 == 1);
+        Self {
+            first: if flip { (right, left) } else { (left, right) },
+            both: matches!(mask, 0b1001 | 0b0110),
+        }
+    }
 }
 
 /// Each element's position when sorted by id.
@@ -270,17 +339,18 @@ fn ranks(net: &Network) -> Vec<u32> {
     rank
 }
 
-/// The connections at the ends of lines and at points lines pass through, from the drawing.
+/// The connections at the ends of lines and at points lines pass through.
 ///
 /// Each end of each line is joined by the strongest evidence, in this order:
 ///
 /// 1. Recorded: a recorded partner at this end; the end is left alone.
-/// 2. Touch: exactly one point within [`TOUCH`], or points of one site (then every member of it); if there is none,
+/// 2. Named: a single unseparated target, or a question for conflicting targets.
+/// 3. Touch: exactly one point within [`TOUCH`], or points of one site (then every member of it); if there is none,
 ///    every end of another line within it (up to [`CANDIDATES`]).
-/// 3. Near an object: exactly one object of a kind with a reach within that reach, or objects of one site (then every
+/// 4. Near an object: exactly one object of a kind with a reach within that reach, or objects of one site (then every
 ///    member of it).
-/// 4. Near another line: exactly one other line within `Reach::lines`, if set.
-/// 5. Otherwise a question: several candidates, or none.
+/// 5. Near another line: exactly one other line within `Reach::lines`, if set.
+/// 6. Otherwise a question: several candidates, or none.
 ///
 /// Then every point of a kind lines pass through joins each line it lies on. Separated and recorded pairs are no
 /// candidates. The work grows with the points, segments and cells, not with the length of one line.
@@ -303,7 +373,9 @@ pub(crate) fn infer(net: &Network) -> Inference {
     let (mut count, mut length) = (0usize, 0.0f64);
     // Only kinds present in the drawing can widen the point search.
     let mut object_radius = TOUCH;
-    for e in &net.elements {
+    let drawn =
+        net.elements.iter().enumerate().filter(|(_, e)| !e.recorded_only && e.role != Role::Container);
+    for (_, e) in drawn.clone() {
         match (&e.shape, e.role) {
             (Shape::Point(_), _) => {
                 count += 1;
@@ -325,7 +397,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
     // Segments are filed by number; `segment[k]` is the line and the position of its first point.
     let mut segments = Grid::new(cell);
     let mut segment: Vec<(usize, usize)> = Vec::new();
-    for (i, e) in net.elements.iter().enumerate() {
+    for (i, e) in drawn.clone() {
         match (&e.shape, e.role) {
             (Shape::Point(c), _) => points.insert_point(*c, i),
             (Shape::Line(line), Role::Line) => {
@@ -372,7 +444,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
     if let Some(d) = reach.sites {
         let mut grid = Grid::new(d / 2.0);
         let mut points: Vec<usize> = Vec::new();
-        for (i, e) in net.elements.iter().enumerate() {
+        for (i, e) in drawn.clone() {
             if let Shape::Point(c) = e.shape {
                 grid.insert_point(c, i);
                 points.push(i);
@@ -441,7 +513,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
     let walked: Vec<Vec<f64>> = net
         .elements
         .iter()
-        .map(|e| match (&e.shape, track) {
+        .map(|e| match (&e.shape, track && e.role == Role::Line && !e.recorded_only) {
             (Shape::Line(line), true) => std::iter::once(0.0)
                 .chain(line.windows(2).scan(0.0, |sum, w| {
                     *sum += w[0].distance(w[1]);
@@ -467,23 +539,26 @@ pub(crate) fn infer(net: &Network) -> Inference {
         v.sort_by(|a, b| a.1.total_cmp(&b.1).then(rank[a.0].cmp(&rank[b.0])));
     };
     let key = |i: usize, j: usize| (i.min(j), i.max(j));
+    let mut contacts = HashMap::new();
     let mut found: Vec<(usize, usize, Evidence)> = Vec::new();
     let mut questions = Vec::new();
-    for (i, e) in net.elements.iter().enumerate() {
-        let Some([start, end]) = e.ends().filter(|_| e.role == Role::Line) else { continue };
+    for (i, e) in drawn.clone() {
+        let Some([start, finish]) = e.ends().filter(|_| e.role == Role::Line) else { continue };
         let recorded = net.recorded_ends(i, &recorded_partners[i]);
-        for (end, at, covered) in [(LineEnd::Start, start, recorded[0]), (LineEnd::End, end, recorded[1])] {
+        for (end, at, covered) in [(LineEnd::Start, start, recorded[0]), (LineEnd::End, finish, recorded[1])]
+        {
             let which = end.as_str();
+            let here = at_end(i, end == LineEnd::End);
+            let names = net.names.get(&(i, end));
             if covered {
+                if let Some(targets) = names.filter(|_| track) {
+                    for &j in targets.keys().filter(|&&j| net.pairs.contains_key(&key(i, j))) {
+                        note(i, j, here);
+                    }
+                }
                 continue;
             }
-            let here = at_end(i, end == LineEnd::End);
-            let question = |hits: &[(usize, f64)], near: Near| {
-                let reason = match near {
-                    Near::LineEnd => Ambiguity::TooManyEnds,
-                    Near::Point if hits.iter().any(|&(j, _)| crowd[j]) => Ambiguity::CrowdedSite,
-                    _ => Ambiguity::MultipleTargets,
-                };
+            let question = |hits: &[(usize, f64)], near: Near, reason: Ambiguity| {
                 let candidates: Vec<_> = hits
                     .iter()
                     .take(CANDIDATES)
@@ -503,9 +578,42 @@ pub(crate) fn infer(net: &Network) -> Inference {
                     consumers: 0,
                 }
             };
+            if let Some(targets) = names {
+                let mut eligible =
+                    targets.iter().filter(|&(&j, _)| !net.apart.contains(&key(i, j))).peekable();
+                if let Some((&j, field)) = eligible.next() {
+                    if eligible.peek().is_some() {
+                        let mut hits: Vec<_> = std::iter::once(j)
+                            .chain(eligible.map(|(&j, _)| j))
+                            .map(|j| (j, point(j).distance(at)))
+                            .collect();
+                        by_distance(&mut hits);
+                        questions.push(question(&hits, Near::Point, Ambiguity::ConflictingNames));
+                    } else {
+                        note(i, j, here);
+                        found.push((i, j, Evidence::Named { field: field.clone() }));
+                    }
+                    continue;
+                }
+            }
+            let point_question = |hits: &[(usize, f64)]| {
+                let reason = if hits.iter().any(|&(j, _)| crowd[j]) {
+                    Ambiguity::CrowdedSite
+                } else {
+                    Ambiguity::MultipleTargets
+                };
+                question(hits, Near::Point, reason)
+            };
+            // A named pair belongs to its stated end, even if drawn nearer the other one.
+            let other_end = if end == LineEnd::Start { LineEnd::End } else { LineEnd::Start };
+            let other_names = net.names.get(&(i, other_end));
+            let eligible_point = |&j: &usize| {
+                !net.apart.contains(&key(i, j))
+                    && !other_names.is_some_and(|targets| targets.contains_key(&j))
+            };
             // Every member of a site, each with its own distance.
             let mut join = |found: &mut Vec<(usize, usize, Evidence)>, members: Vec<usize>| {
-                for m in members.into_iter().filter(|&m| !net.apart.contains(&key(i, m))) {
+                for m in members.into_iter().filter(eligible_point) {
                     let d = point(m).distance(at);
                     let evidence =
                         if d <= TOUCH { Evidence::Touch } else { Evidence::NearObject { metres: d } };
@@ -518,7 +626,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
             let mut touching: Vec<(usize, f64)> = point_candidates
                 .iter()
                 .copied()
-                .filter(|&j| !net.apart.contains(&key(i, j)))
+                .filter(eligible_point)
                 .map(|j| (j, point(j).distance(at)))
                 .filter(|&(_, d)| d <= TOUCH)
                 .collect();
@@ -526,18 +634,25 @@ pub(crate) fn infer(net: &Network) -> Inference {
             if !touching.is_empty() {
                 match (touching.len(), reach.sites) {
                     (1, None) => join(&mut found, vec![touching[0].0]),
-                    (_, None) => questions.push(question(&touching, Near::Point)),
+                    (_, None) => questions.push(point_question(&touching)),
                     _ => match gather(&touching) {
                         Some(members) => join(&mut found, members),
-                        None => questions.push(question(&touching, Near::Point)),
+                        None => questions.push(point_question(&touching)),
                     },
                 }
                 continue;
             }
+            // An explicit mapping describes the entire pair, including which ends are free.
+            let eligible_line = |j| {
+                j != i
+                    && !net.apart.contains(&key(i, j))
+                    && (net.recorded_contacts.is_empty()
+                        || !net.recorded_contacts.contains_key(&net.contact_key(i, j)))
+            };
             let mut touching: Vec<(usize, f64)> = ends
                 .candidates(at, TOUCH)
                 .into_iter()
-                .filter(|&j| j != i && !net.apart.contains(&key(i, j)))
+                .filter(|&j| eligible_line(j))
                 .filter_map(|j| {
                     let [s, t] = net.elements[j].ends()?;
                     let d = s.distance(at).min(t.distance(at));
@@ -546,14 +661,21 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 .collect();
             if touching.len() > CANDIDATES {
                 by_distance(&mut touching);
-                questions.push(question(&touching, Near::LineEnd));
+                questions.push(question(&touching, Near::LineEnd, Ambiguity::TooManyEnds));
                 continue;
             }
             if !touching.is_empty() {
                 for (j, _) in touching {
                     let [s, t] = net.elements[j].ends().unwrap_or([at, at]);
-                    note(i, j, here);
-                    note(j, i, at_end(j, t.distance(at) < s.distance(at)));
+                    if !net.pairs.contains_key(&key(i, j)) {
+                        // Remember the actual sides before deduplication. Recomputing a
+                        // nearest pair later can choose a joint rejected by a point.
+                        let a = end == LineEnd::End && start.distance(finish) > TOUCH;
+                        let b = t.distance(at) < s.distance(at) && s.distance(t) > TOUCH;
+                        let (pair, (left, right)) =
+                            if rank[i] < rank[j] { ((i, j), (a, b)) } else { ((j, i), (b, a)) };
+                        *contacts.entry(pair).or_insert(0u8) |= contact_bit(left, right);
+                    }
                     found.push((i, j, Evidence::Touch));
                 }
                 continue;
@@ -561,7 +683,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
             if object_radius > TOUCH {
                 let mut near: Vec<(usize, f64)> = point_candidates
                     .into_iter()
-                    .filter(|&j| !net.apart.contains(&key(i, j)))
+                    .filter(eligible_point)
                     .filter_map(|j| {
                         let r = reach.of(&net.elements[j].kind)?;
                         let d = point(j).distance(at);
@@ -572,10 +694,10 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 if !near.is_empty() {
                     match (near.len(), reach.sites) {
                         (1, None) => join(&mut found, vec![near[0].0]),
-                        (_, None) => questions.push(question(&near, Near::Point)),
+                        (_, None) => questions.push(point_question(&near)),
                         _ => match gather(&near) {
                             Some(members) => join(&mut found, members),
-                            None => questions.push(question(&near, Near::Point)),
+                            None => questions.push(point_question(&near)),
                         },
                     }
                     continue;
@@ -583,7 +705,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
             }
             if let Some(r) = reach.lines {
                 let mut near = lines_near(at, r);
-                near.retain(|&(j, _, _)| j != i && !net.apart.contains(&key(i, j)));
+                near.retain(|&(j, _, _)| eligible_line(j));
                 if let [(j, metres, k)] = near[..] {
                     note(i, j, here);
                     note(j, i, on_segment(j, k, at));
@@ -593,7 +715,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 if !near.is_empty() {
                     let mut near: Vec<(usize, f64)> = near.into_iter().map(|(j, d, _)| (j, d)).collect();
                     by_distance(&mut near);
-                    questions.push(question(&near, Near::Line));
+                    questions.push(question(&near, Near::Line, Ambiguity::MultipleTargets));
                     continue;
                 }
             }
@@ -609,7 +731,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
 
     // Points lines pass through, away from the lines' ends (those are settled above).
     if !reach.through.is_empty() {
-        for (i, e) in net.elements.iter().enumerate() {
+        for (i, e) in drawn {
             let Shape::Point(at) = e.shape else { continue };
             if !reach.through.contains(&e.kind) {
                 continue;
@@ -618,7 +740,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
                 let away = net.elements[j]
                     .ends()
                     .is_some_and(|[s, t]| s.distance(at) > TOUCH && t.distance(at) > TOUCH);
-                if away && !net.apart.contains(&key(i, j)) {
+                if away && !net.apart.contains(&key(i, j)) && !net.names_pair(j, i) {
                     note(j, i, on_segment(j, k, at));
                     found.push((i, j, Evidence::OnLine));
                 }
@@ -650,6 +772,7 @@ pub(crate) fn infer(net: &Network) -> Inference {
         connection_order: Default::default(),
         adjacency: Default::default(),
         rank,
+        contacts,
         links,
         pairs: at,
         questions,
@@ -660,6 +783,148 @@ pub(crate) fn infer(net: &Network) -> Inference {
 }
 
 impl Network {
+    pub(crate) fn contact_key(&self, i: usize, j: usize) -> (usize, usize) {
+        if self.elements[i].id < self.elements[j].id { (i, j) } else { (j, i) }
+    }
+
+    // Both maps use the same id order. Tracing already has ranks, so skip
+    // repeated string comparisons and keep only one copy of the record.
+    pub(crate) fn contacts_at(&self, i: usize, j: usize) -> Option<Contacts> {
+        let inferred = self.inference();
+        let flip = inferred.rank[i] > inferred.rank[j];
+        let key = if flip { (j, i) } else { (i, j) };
+        let &mask = self.recorded_contacts.get(&key).or_else(|| inferred.contacts.get(&key))?;
+        Some(Contacts::decode(mask, flip))
+    }
+
+    fn recorded_sides(&self, i: usize, j: usize) -> Option<Contacts> {
+        if self.recorded_contacts.is_empty() {
+            return None;
+        }
+        let key = self.contact_key(i, j);
+        self.recorded_contacts.get(&key).map(|&mask| Contacts::decode(mask, key.0 != i))
+    }
+
+    /// Record the complete set of joints between two lines, even on an offset drawing.
+    /// Each tuple names the end on `a` followed by the end on `b`. Supply one or two
+    /// matches with no repeated side on either line. A new record replaces the entire pair.
+    /// A plain [Self::link] drops this detail. [Self::separate] removes both joints.
+    pub fn link_ends(&mut self, a: &str, b: &str, ends: &[(LineEnd, LineEnd)]) -> Result<(), Error> {
+        self.record_ends(a, b, ends, None)
+    }
+
+    /// Like [Self::link_ends], with one recorder for the pair and its path hops.
+    pub fn link_ends_by(
+        &mut self,
+        a: &str,
+        b: &str,
+        ends: &[(LineEnd, LineEnd)],
+        by: impl Into<String>,
+    ) -> Result<(), Error> {
+        self.record_ends(a, b, ends, Some(by.into()))
+    }
+
+    fn record_ends(
+        &mut self,
+        a: &str,
+        b: &str,
+        ends: &[(LineEnd, LineEnd)],
+        by: Option<String>,
+    ) -> Result<(), Error> {
+        let (i, j) = self.pair(a, b)?;
+        if !valid_ends(ends) || self.elements[i].role != Role::Line || self.elements[j].role != Role::Line {
+            return Err(Error::InvalidContacts(a.to_owned(), b.to_owned()));
+        }
+        let flip = self.contact_key(i, j).0 != i;
+        let mut mask = 0;
+        for &(x, y) in ends {
+            let (left, right) = if flip { (y, x) } else { (x, y) };
+            mask |= contact_bit(left == LineEnd::End, right == LineEnd::End);
+        }
+        self.record_pair(i, j, by, Some(mask));
+        Ok(())
+    }
+
+    /// Recorded or inferred line-end matches in caller order, start before end on `a`.
+    /// Empty for a plain recorded link or a pair with no known line-end contacts.
+    /// Use [Self::basis] for the shared evidence.
+    pub fn end_contacts(&self, a: &str, b: &str) -> Result<Vec<(LineEnd, LineEnd)>, Error> {
+        let (i, j) = (self.index_of(a)?, self.index_of(b)?);
+        let contacts = if self.pairs.contains_key(&(i.min(j), i.max(j))) {
+            self.recorded_sides(i, j)
+        } else {
+            self.contacts_at(i, j)
+        };
+        let end = |last| if last { LineEnd::End } else { LineEnd::Start };
+        let mut result: Vec<_> =
+            contacts.into_iter().flat_map(Contacts::sides).map(|(x, y)| (end(x), end(y))).collect();
+        result.sort_unstable();
+        Ok(result)
+    }
+
+    /// Add one possible target of a line end from a name in a source field.
+    ///
+    /// Resolve the name outside the network and supply every matching point. One eligible point wins
+    /// over geometry without expanding its site. Several ask a [`ConflictingNames`](Ambiguity::ConflictingNames)
+    /// question. If all matches are [separated](Network::separate), geometry applies again.
+    /// A [recorded link](Network::link) at the end always wins.
+    ///
+    /// Repeating a target is harmless. If several fields identify it, the first in lexical order
+    /// supplies the evidence. Both elements must allow inference and the field must be nonblank.
+    ///
+    /// ```
+    /// use utilnet::{Basis, Coord, Element, Evidence, LineEnd, Network, Role};
+    ///
+    /// let mut net = Network::new();
+    /// net.add(Element::line("L", "cable", vec![Coord::new(0., 0.), Coord::new(5., 0.)]))?;
+    /// net.add(Element::point("K", Role::Device, "cabinet", Coord::new(6., 0.)))?;
+    /// net.name_end("L", LineEnd::End, "K", "to_cabinet")?;
+    /// let evidence = Evidence::Named { field: "to_cabinet".into() };
+    /// assert_eq!(net.basis("L", "K")?, Some(&Basis::Inferred(evidence)));
+    /// # Ok::<(), utilnet::Error>(())
+    /// ```
+    pub fn name_end(
+        &mut self,
+        line: &str,
+        end: LineEnd,
+        target: &str,
+        field: impl Into<String>,
+    ) -> Result<(), Error> {
+        let (i, j) = self.pair(line, target)?;
+        let field = field.into();
+        if self.elements[i].role != Role::Line || self.elements[i].recorded_only || field.trim().is_empty() {
+            return Err(Error::InvalidReference(line.to_owned()));
+        }
+        if !matches!(self.elements[j].shape, Shape::Point(_)) || self.elements[j].recorded_only {
+            return Err(Error::InvalidReference(target.to_owned()));
+        }
+        let targets = self.names.entry((i, end)).or_default();
+        if targets.get(&j).is_none_or(|prior| prior > &field) {
+            targets.insert(j, field);
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Withdraw every named candidate at this end and return the number of distinct targets removed.
+    /// Recorded links and separations remain in effect. Supply replacements with [Self::name_end].
+    pub fn clear_names(&mut self, line: &str, end: LineEnd) -> Result<usize, Error> {
+        let i = self.index_of(line)?;
+        if self.elements[i].role != Role::Line || self.elements[i].recorded_only {
+            return Err(Error::InvalidReference(line.to_owned()));
+        }
+        let Some(old) = self.names.remove(&(i, end)) else { return Ok(0) };
+        self.changed();
+        Ok(old.len())
+    }
+
+    pub(crate) fn names_pair(&self, line: usize, target: usize) -> bool {
+        !self.names.is_empty()
+            && [LineEnd::Start, LineEnd::End]
+                .into_iter()
+                .any(|end| self.names.get(&(line, end)).is_some_and(|targets| targets.contains_key(&target)))
+    }
+
     /// Which ends of a line its recorded partners already cover. A partner covers the end it is nearer to, if it lies
     /// at that end rather than beside the line: a cabinet the cable stops short of covers that end, a service cable
     /// recorded as a tee in the middle covers neither.
@@ -669,6 +934,19 @@ impl Network {
         let n = line.len();
         let ends = [(line[0], line[1]), (line[n - 1], line[n - 2])];
         for &j in partners {
+            if let Some(contacts) = self.recorded_sides(i, j) {
+                for (last, _) in contacts.sides() {
+                    covered[usize::from(last)] = true;
+                }
+                continue;
+            }
+            // Confirming a named match settles its stated end even on an offset drawing.
+            if self.names_pair(i, j) {
+                for (k, end) in [LineEnd::Start, LineEnd::End].into_iter().enumerate() {
+                    covered[k] |= self.names.get(&(i, end)).is_some_and(|targets| targets.contains_key(&j));
+                }
+                continue;
+            }
             // How far each end is from the partner, and the partner's point nearest to it.
             let [s, e] = ends.map(|(at, _)| match &self.elements[j].shape {
                 Shape::Point(c) => (c.distance(at), *c),

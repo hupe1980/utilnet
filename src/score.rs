@@ -114,6 +114,10 @@ impl Network {
                 if self.pairs.contains_key(&key) {
                     continue;
                 }
+                if self.elements[i].recorded_only || self.elements[j].recorded_only {
+                    score.excluded += 1;
+                    continue;
+                }
                 let predicted = inference.pairs.contains_key(&key);
                 if expected {
                     if predicted {
@@ -131,7 +135,8 @@ impl Network {
         if !ends.is_empty() {
             let mut eligible: BTreeSet<_> = ends.iter().copied().collect();
             let supplied = eligible.len();
-            eligible.retain(|(id, _)| self.element(id).is_some_and(|e| e.role == Role::Line));
+            eligible
+                .retain(|(id, _)| self.element(id).is_some_and(|e| e.role == Role::Line && !e.recorded_only));
             score.ends = eligible.len();
             score.excluded += supplied - score.ends;
             for q in &inference.questions {

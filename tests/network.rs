@@ -259,8 +259,7 @@ fn fibre() {
         "shorter-than-ends:F2: F2 is recorded as 20 m, its ends are 25.0 m apart"
     );
 
-    assert_eq!(net.place("T1", "F1"), Err(Error::NotContainer("F1".into())));
-    assert_eq!(Error::NotContainer("F1".into()).to_string(), "F1: not a container, so nothing can lie in it");
+    assert_eq!(net.place("T1", "F1"), Err(Error::PlacementCycle("T1".into(), "F1".into())));
     assert_eq!(net.place("T1", "D1"), Err(Error::PlacementCycle("T1".into(), "D1".into())));
     assert_eq!(net.link("F1", "T1"), Err(Error::NotConnectable("T1".into())));
 }

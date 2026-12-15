@@ -36,7 +36,15 @@ a = "When two separate cabinets qualify at the same priority, utilnet asks for r
 
 [[extra.faq]]
 q = "How do I tell recorded and inferred connections apart?"
-a = "Read the basis field. Recorded links can include the recorder’s name. Inferred links include evidence and, for nearby features, the gap in metres."
+a = "Read the basis field. Recorded links can name the recorder. Inferred links cite a field reference or geometry, including the gap for nearby features."
+
+[[extra.faq]]
+q = "How do I find the shortest path between two elements?"
+a = "Use path(a, b) for the fewest steps or path_with_basis(a, b) for the evidence behind each step. An unreachable target returns None."
+
+[[extra.faq]]
+q = "How do I find closed rings and bypassed switches?"
+a = "Use loops() for one route per independent cycle. Use bypassed_open_points() to find open elements whose sides remain connected by another route."
 
 [[extra.faq]]
 q = "Which customers lose supply if a cable is cut?"

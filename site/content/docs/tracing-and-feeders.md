@@ -1,16 +1,17 @@
 +++
 title = "Tracing and feeders"
-description = "Find the shortest path to a source, inspect each hop and identify customers who lose supply when an element is removed."
+description = "Trace the shortest path between elements, detect closed rings and bypassed switches, and identify customers affected by outages."
 weight = 40
 
 [extra]
-search_title = "Trace supply paths, outages and feeders"
+search_title = "Trace utility networks, loops, outages and feeders"
 +++
 
 ## Open points
 
-An open switch, fuse or valve (`with_open(true)`) separates the network. Tracing reaches an open point and stops:
-the switch itself is fed from both sides, but nothing passes through it. A source is a source even when open: it feeds what it is joined to, in tracing, questions and feeders alike.
+A trace can reach an open switch, fuse or valve (`with_open(true)`) from either side.
+It stops there. A separate route can still connect the two sides. Use `bypassed_open_points()`
+to find those openings. An open source still feeds its neighbours.
 
 ## Sources and paths
 
@@ -41,8 +42,71 @@ as its pieces between them: the path lists the line once per piece and each join
 `["H", "C", "M", "C", "PoP"]`, and each joint carries what lies behind it. The line keeps its id; nothing else changes.
 
 Each hop borrows the original evidence. A recorded link carries its optional author.
-Inferred joins distinguish touch, a point on a line and nearby objects or lines with
+Inferred joins distinguish named fields, touch, a point on a line and nearby objects or lines with
 their distance in metres. A source has zero hops. An unfed element has no path.
+
+## Point-to-point routes and rings
+
+`path(a, b)` finds a route with the fewest steps even in an unfed part.
+`path_with_basis(a, b)` includes the evidence for each step. Proximity metres
+measure a drawing gap. They do not measure walking distance. Ties follow id
+order. A line can appear again on another piece beyond a through point.
+An open element can start or end the route. An unreachable target gives
+`None` and an unknown id gives an error.
+
+```rust
+use utilnet::{Coord, Element, Network, Role};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    for id in ["A", "B", "C", "D"] {
+        net.add(Element::point(id, Role::Device, "switch", Coord::new(0., 0.)).recorded_only())?;
+    }
+    for (a, b) in [("A", "B"), ("B", "C"), ("C", "D"), ("D", "A")] {
+        net.link(a, b)?;
+    }
+    assert_eq!(net.loops()[0].elements, ["A", "B", "C", "D"]);
+    net.set_open("B", true)?;
+    assert!(net.loops().is_empty());
+    assert_eq!(net.bypassed_open_points(), ["B"]);
+    assert_eq!(net.path("A", "C")?.unwrap(), ["A", "D", "C"]);
+    Ok(())
+}
+```
+
+`loops()` returns a deterministic cycle basis. Each witness starts at its
+smallest id and closes back to it. A mesh can contain more simple cycles
+than witnesses. Mutually touching line ends at one joint count as one junction.
+Two lines touching at both distinct ends form a ring. The export still
+lists one pair. If a line passes through a tap, each joint attaches to
+the correct piece even when the lines run in opposite drawing directions.
+
+```rust
+use utilnet::{Coord, Element, Network};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    let (a, b) = (Coord::new(0., 0.), Coord::new(10., 0.));
+    net.add(Element::line("A", "pipe", vec![a, Coord::new(5., 1.), b]))?;
+    net.add(Element::line("B", "pipe", vec![b, Coord::new(5., -1.), a]))?;
+    assert_eq!(net.connection_count(), 1);
+    assert_eq!(net.loops()[0].elements, ["A", "B"]);
+    net.set_open("A", true)?;
+    assert!(net.loops().is_empty());
+    assert_eq!(net.bypassed_open_points(), ["A"]);
+    Ok(())
+}
+```
+
+Repeated observations of one joint count once. For offset drawings,
+[record the end matches](@/docs/connections.md#matching-line-ends) with
+`link_ends`. A plain `link` alone gives no end information.
+
+`bypassed_open_points()` lists open elements with at least two sides still
+connected. A multiway device may have other sides that remain isolated.
+Compare `mixed-feeders` with the ring route to locate unexpected joins.
+A `source-loop` identifies a witness through distinct feeds. The broader
+`several-sources` question can also occur on a tree.
 
 ## Whole outages
 

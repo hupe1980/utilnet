@@ -16,7 +16,7 @@ sizes, coordinate conversion and access to network records.
   each axis. A survey radius is limited to 1 mm through 100 m.
 - Bound feature and vertex counts before import. Dense geometry can increase
   the number of nearby segments even when the result list is short.
-- Treat IDs and attribution as untrusted text. Escape them for your display
+- Treat IDs, field names and attribution as untrusted text. Escape them for your display
   or logging format. A recorded link states what the caller supplied.
 - Serialized proximity distances must be finite and within the model range.
   A recorded connection cannot also carry inferred evidence.

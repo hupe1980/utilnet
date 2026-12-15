@@ -21,7 +21,7 @@ fn main() {
     let edits: Vec<_> = (0..n).map(|i| put(i, "joint")).collect();
     let mut s = MemoryStore::new();
     let initial = s.apply(&edits, 0, 0).unwrap();
-    let hub: Vec<_> = (1..n).map(|i| Edit::Link("0".into(), i.to_string())).collect();
+    let hub: Vec<_> = (1..n).map(|i| Edit::link("0", i.to_string())).collect();
     let linked = s.apply(&hub, 1, initial).unwrap();
     if std::env::args().nth(2).as_deref() == Some("memory") {
         black_box(s.at(1, linked).unwrap());

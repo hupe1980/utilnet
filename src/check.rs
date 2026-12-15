@@ -21,6 +21,8 @@ use crate::index::{NONE, members};
 pub enum Ambiguity {
     /// More than one eligible target.
     MultipleTargets,
+    /// Several named targets for the same end.
+    ConflictingNames,
     /// Even one direct hit may belong to a site too large to join safely.
     CrowdedSite,
     /// More line ends coincide than a drawing can safely establish as one joint.
@@ -31,6 +33,7 @@ impl Ambiguity {
     /// Stable machine key for clients.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::ConflictingNames => "conflicting-names",
             Self::MultipleTargets => "multiple-targets",
             Self::CrowdedSite => "crowded-site",
             Self::TooManyEnds => "too-many-ends",
@@ -76,6 +79,8 @@ pub enum QuestionKind {
     /// it is joined to. Named by the smallest closed source in the part, or by its smallest element when only open
     /// sources beside it feed it.
     SeveralSources,
+    /// A closed ring through sources from distinct sites, listed in traversal order.
+    SourceLoop,
     /// A recorded length shorter than the straight distance between the line's ends.
     ShorterThanEnds {
         /// The recorded length in metres.
@@ -118,6 +123,7 @@ impl Question {
             QuestionKind::SeveralCandidates { .. } => "several-candidates",
             QuestionKind::NoSource => "no-source",
             QuestionKind::SeveralSources => "several-sources",
+            QuestionKind::SourceLoop => "source-loop",
             QuestionKind::ShorterThanEnds { .. } => "shorter-than-ends",
             QuestionKind::MixedFeeders { .. } => "mixed-feeders",
         }
@@ -182,6 +188,12 @@ impl fmt::Display for Explanation<'_> {
                     (Ambiguity::CrowdedSite, false) => write!(f, "{first}: crowded site at {ids}")?,
                     (Ambiguity::TooManyEnds, true) => write!(f, "{first}: zu viele Leitungsenden bei {ids}")?,
                     (Ambiguity::TooManyEnds, false) => write!(f, "{first}: too many touching ends at {ids}")?,
+                    (Ambiguity::ConflictingNames, true) => {
+                        write!(f, "{first}: widersprüchliche Verweise auf {ids}")?
+                    }
+                    (Ambiguity::ConflictingNames, false) => {
+                        write!(f, "{first}: conflicting references to {ids}")?
+                    }
                     (_, true) => write!(f, "{first}: mögliche Verbindung mit {ids}")?,
                     (_, false) => write!(f, "{first} could join {ids}")?,
                 }
@@ -199,6 +211,12 @@ impl fmt::Display for Explanation<'_> {
             }
             QuestionKind::NoSource => {
                 write!(f, "no source feeds {} element(s), among them {first}", q.elements.len())
+            }
+            QuestionKind::SourceLoop if de => {
+                write!(f, "Geschlossener Ring mit mehreren Einspeisungen: {}", list(&q.elements, ", "))
+            }
+            QuestionKind::SourceLoop => {
+                write!(f, "closed ring through several sources: {}", list(&q.elements, ", "))
             }
             QuestionKind::SeveralSources if de => {
                 write!(f, "Einspeisungen ohne offene Trennstelle verbunden: {}", list(&q.elements, ", "))
@@ -414,6 +432,22 @@ impl Network {
                     consumers: 0,
                 }),
             }
+        }
+
+        for ring in self.multi_source_loops() {
+            // Length prefixes distinguish arbitrary ids, including separators in the data.
+            use std::fmt::Write;
+            let mut id = String::from("source-loop");
+            for member in &ring.elements {
+                write!(id, ":{}:{member}", member.len()).unwrap();
+            }
+            out.push(Question {
+                id,
+                kind: QuestionKind::SourceLoop,
+                elements: ring.elements.into_iter().map(str::to_owned).collect(),
+                at: None,
+                consumers: 0,
+            });
         }
 
         // Lengths.

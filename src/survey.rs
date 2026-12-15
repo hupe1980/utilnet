@@ -98,13 +98,16 @@ impl Network {
         let r = if metres.is_nan() { TOUCH } else { metres.clamp(TOUCH, SURVEY_MAX) };
         let e = &self.elements;
         let line = |i: usize| match (&e[i].shape, e[i].role) {
-            (Shape::Line(line), Role::Line) => Some(line.as_slice()),
+            (Shape::Line(line), Role::Line) if !e[i].recorded_only => Some(line.as_slice()),
             _ => None,
         };
 
         // Cells as inference sizes them: a long line stays as cheap as a short one.
         let (mut count, mut length) = (0usize, 0.0f64);
         for el in e {
+            if el.recorded_only {
+                continue;
+            }
             match (&el.shape, el.role) {
                 (Shape::Line(l), Role::Line) => {
                     count += l.len() + 1;
@@ -118,6 +121,9 @@ impl Network {
         let (mut points, mut ends, mut segments) = (Grid::new(cell), Grid::new(cell), Grid::new(cell));
         let mut segment: Vec<(usize, usize)> = Vec::new();
         for (i, el) in e.iter().enumerate() {
+            if el.recorded_only {
+                continue;
+            }
             match (&el.shape, el.role) {
                 (Shape::Point(c), role) if role != Role::Container => points.insert_point(*c, i),
                 (Shape::Line(l), Role::Line) => {

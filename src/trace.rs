@@ -1,7 +1,7 @@
 //! Tracing: what feeds an element, by which path, and what hangs on it.
 //!
-//! Every answer reads one index, built on the first question after a change and kept until the next change, so
-//! asking many questions costs little more than asking one.
+//! Supply queries share an index for each state. A direct route needs only the connection.
+//! Longer point-to-point routes search the indexed pieces on demand.
 
 use crate::{Error, Network, Role};
 
@@ -46,13 +46,13 @@ impl Network {
     }
 }
 
-/// One step toward the chosen source. The evidence belongs to the current network.
+/// One step along a route. The evidence belongs to the current network.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Hop<'a> {
     /// Nearer the starting element.
     pub from: &'a str,
-    /// Nearer the source.
+    /// Nearer the destination.
     pub to: &'a str,
     /// Recorded attribution or inference evidence.
     #[cfg_attr(feature = "serde", serde(flatten))]
@@ -79,15 +79,41 @@ impl Network {
     /// A source has an empty path of steps. An unfed element has no path.
     pub fn path_to_source_with_basis(&self, id: &str) -> Result<Option<Vec<Hop<'_>>>, Error> {
         let i = self.index_of(id)?;
-        Ok(self.index().path(i).map(|path| {
-            path.windows(2)
-                .map(|w| Hop {
-                    from: &self.elements[w[0]].id,
-                    to: &self.elements[w[1]].id,
-                    basis: self.basis_at(w[0], w[1]).expect("each path edge comes from a connection"),
-                })
-                .collect()
-        }))
+        Ok(self.index().path(i).map(|path| self.hops(&path)))
+    }
+
+    /// A shortest route in steps, including both endpoints. Ties follow id order.
+    /// Open elements are valid endpoints but cannot be crossed. No source is required.
+    /// A line cut at a through point can appear once for each piece visited.
+    pub fn path(&self, a: &str, b: &str) -> Result<Option<Vec<&str>>, Error> {
+        Ok(self.route(a, b)?.map(|path| path.into_iter().map(|i| self.elements[i].id.as_str()).collect()))
+    }
+
+    /// The steps of [Self::path] with their evidence. A self route has no steps.
+    pub fn path_with_basis(&self, a: &str, b: &str) -> Result<Option<Vec<Hop<'_>>>, Error> {
+        Ok(self.route(a, b)?.map(|path| self.hops(&path)))
+    }
+
+    fn route(&self, a: &str, b: &str) -> Result<Option<Vec<usize>>, Error> {
+        let (a, b) = (self.index_of(a)?, self.index_of(b)?);
+        if a == b {
+            return Ok(Some(vec![a]));
+        }
+        // Every piece is eligible at either endpoint, so a direct link is always optimal.
+        if self.basis_at(a, b).is_some() {
+            return Ok(Some(vec![a, b]));
+        }
+        Ok(self.index().between(self, a, b))
+    }
+
+    fn hops(&self, path: &[usize]) -> Vec<Hop<'_>> {
+        path.windows(2)
+            .map(|w| Hop {
+                from: &self.elements[w[0]].id,
+                to: &self.elements[w[1]].id,
+                basis: self.basis_at(w[0], w[1]).expect("each path edge comes from a connection"),
+            })
+            .collect()
     }
 
     /// All elements losing their last source, including the cut itself if fed, in id order.

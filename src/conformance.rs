@@ -195,6 +195,8 @@ fn difference(expected: &Network, mut actual: Network) -> Option<String> {
             "kind"
         } else if e.shape != a.shape {
             "shape"
+        } else if e.recorded_only != a.recorded_only {
+            "recorded_only"
         } else if e.open != a.open {
             "open"
         } else if e.weight != a.weight {
@@ -211,6 +213,9 @@ fn difference(expected: &Network, mut actual: Network) -> Option<String> {
     actual.set_reach(expected.reach().clone());
     if expected.iter_connections().ne(actual.iter_connections()) {
         return Some("connection pair or basis".into());
+    }
+    if expected.iter_connections().any(|c| expected.end_contacts(c.a, c.b) != actual.end_contacts(c.a, c.b)) {
+        return Some("end contacts".into());
     }
     if !actual.accepted().is_empty() {
         return Some("unexpected acceptance".into());
@@ -266,6 +271,7 @@ fn read(day: Day, version: usize, elements: &[&Element], links: &[(&str, &str)])
 /// Future reads and writes probe one past the last returned version. The suite
 /// checks the [StoreError::UnknownVersion] variant and ignores its payload.
 pub fn cases() -> Vec<Case> {
+    use crate::LineEnd::{End, Start};
     let point = |id: &str, kind: &str| Element::point(id, Role::Device, kind, Coord::new(0., 0.));
     let old = point("A", "old");
     let new = point("A", "new");
@@ -274,7 +280,7 @@ pub fn cases() -> Vec<Case> {
     let b =
         Element::point("B", Role::Consumer, "house", Coord::new(10., 0.)).with_weight(3).with_feeder("west");
     let both = || write(0, 0, vec![Put(a.clone()), Put(b.clone())]);
-    let link = || Link("A".into(), "B".into());
+    let link = || Edit::link("A", "B");
     let keys = ["a", "b|c", "a|b", "c"].map(|id| point(id, "joint"));
     let all = keys.iter().collect::<Vec<_>>();
     let cable = Element::line("L", "line", vec![Coord::new(1., 0.), Coord::new(10., 0.)]).with_length(9.);
@@ -296,6 +302,19 @@ pub fn cases() -> Vec<Case> {
     let changed = b.clone().with_open(true);
     independent.extend([write(2, 1, vec![Put(changed.clone())]), read(2, 4, &[&a, &changed], &[])]);
     let linked = &[("A", "B")];
+    let line =
+        |id: &str, y| Element::line(id, "strand", vec![Coord::new(0., y), Coord::new(5., y)]).recorded_only();
+    let lines = [line("A", 0.), line("B", 10.)];
+    let single = [(Start, End)];
+    let both_ends = [(Start, End), (End, Start)];
+    let snapshot = |version, ends: &[_]| {
+        let mut net = Network::new();
+        for e in &lines {
+            net.add(e.clone()).unwrap();
+        }
+        net.link_ends_by("B", "A", ends, "survey").unwrap();
+        Step::At(10, version, Box::new(net))
+    };
     let ab = &[&a, &b];
     vec![
         scenario(
@@ -331,7 +350,7 @@ pub fn cases() -> Vec<Case> {
             "key",
             vec![
                 write(0, 0, keys.iter().cloned().map(Put).collect()),
-                write(1, 1, vec![Link("a".into(), "b|c".into()), Link("a|b".into(), "c".into())]),
+                write(1, 1, vec![Edit::link("a", "b|c"), Edit::link("a|b", "c")]),
                 read(1, 2, &all, &[("a", "b|c"), ("a|b", "c")]),
                 write(1, 2, vec![Unlink("b|c".into(), "a".into())]),
                 read(1, 3, &all, &[("a|b", "c")]),
@@ -372,7 +391,7 @@ pub fn cases() -> Vec<Case> {
             vec![
                 both(),
                 refuse(0, 1, vec![], StoreError::Empty),
-                refuse(0, 1, vec![Link("A".into(), "C".into())], Error::UnknownId("C".into()).into()),
+                refuse(0, 1, vec![Edit::link("A", "C")], Error::UnknownId("C".into()).into()),
                 refuse(
                     0,
                     1,
@@ -387,12 +406,7 @@ pub fn cases() -> Vec<Case> {
                 ),
                 read(0, 1, ab, &[]),
                 write(1, 1, vec![link()]),
-                refuse(
-                    1,
-                    2,
-                    vec![Link("B".into(), "A".into())],
-                    StoreError::DuplicateLink("A".into(), "B".into()),
-                ),
+                refuse(1, 2, vec![Edit::link("B", "A")], StoreError::DuplicateLink("A".into(), "B".into())),
                 refuse(
                     1,
                     2,
@@ -408,7 +422,7 @@ pub fn cases() -> Vec<Case> {
         scenario(
             "unlink",
             vec![
-                write(0, 0, vec![Put(a.clone()), Put(cable.clone()), Link("L".into(), "A".into())]),
+                write(0, 0, vec![Put(a.clone()), Put(cable.clone()), Edit::link("L", "A")]),
                 read(0, 1, &[&a, &cable], &[("A", "L")]),
                 write(1, 1, vec![Unlink("A".into(), "L".into())]),
                 Step::At(1, 2, Box::new(inferred)),
@@ -443,6 +457,25 @@ pub fn cases() -> Vec<Case> {
                 read(8, 4, &[], &[]),
                 read(8, 5, &[&a], &[]),
                 read(10, 5, &[&new], &[]),
+            ],
+        ),
+        scenario(
+            "link-details",
+            vec![
+                write(0, 0, lines.iter().cloned().map(Put).collect()),
+                write(10, 1, vec![Edit::link_ends_by("B", "A", single, "survey")]),
+                refuse(5, 2, vec![Put(old.clone())], Error::InvalidContacts("B".into(), "A".into()).into()),
+                refuse(10, 2, vec![Edit::link("A", "B")], StoreError::DuplicateLink("A".into(), "B".into())),
+                write(
+                    10,
+                    2,
+                    vec![Unlink("A".into(), "B".into()), Edit::link_ends_by("B", "A", both_ends, "survey")],
+                ),
+                snapshot(2, &single),
+                snapshot(3, &both_ends),
+                refuse(11, 3, vec![Put(old.clone())], Error::InvalidContacts("A".into(), "B".into()).into()),
+                write(12, 3, vec![Remove("A".into()), Put(lines[0].clone()), Edit::link("A", "B")]),
+                read(12, 4, &[&lines[0], &lines[1]], &[("A", "B")]),
             ],
         ),
     ]

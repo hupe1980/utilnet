@@ -54,17 +54,17 @@ fn main() -> Result<(), utilnet::Error> {
 
 | Constructor | For |
 |---|---|
-| `Element::point(id, role, kind, at)` | a source, device or consumer: station, cabinet, switch, house, splice closure, valve |
-| `Element::line(id, kind, points)` | a cable, fibre, pipe; joined at its ends |
-| `Element::container(id, kind, points)` | a duct or trench; holds lines, is never joined |
+| `Element::point(id, role, kind, at)` | a source, device, consumer or point container such as a splice closure |
+| `Element::line(id, kind, points)` | a cable, fibre or pipe |
+| `Element::container(id, kind, points)` | a passive duct or trench that holds members |
 
-`kind` is your own word. utilnet attaches no meaning to it, except that a [`Reach`](@/docs/connections.md) is set
-per kind. Four builders add what your data state:
+Choose `kind` to match your data. Set [reach](@/docs/connections.md) per kind.
 
-- `.with_open(true)`: an open switch, fuse or valve. It separates the network.
-- `.with_length(metres)`: the recorded length, checked against the distance between the ends.
-- `.with_feeder(label)`: the feeder the data state, checked against the one utilnet finds.
-- `.with_weight(n)`: how many end users a consumer stands for, such as six flats behind one house connection.
+- `.with_open(true)` stops tracing through a switch, fuse or valve.
+- `.recorded_only()` restricts a member to explicit links. See [fibres and splices](@/docs/connections.md#fibres-and-splices).
+- `.with_length(metres)` stores the length for comparison with the distance between the ends.
+- `.with_feeder(label)` sets the expected feeder for comparison with the trace.
+- `.with_weight(n)` counts end users represented by a consumer, such as six flats in one house.
 
 ## Element shapes in JSON
 
@@ -82,8 +82,7 @@ A point holds one coordinate. A line holds coordinates in drawing order.
 ## Errors
 
 `add`, `link` and `place` refuse what cannot be right, naming the id: an id given twice, an unknown id, a shape that
-does not fit (a line of one point, a coordinate beyond 100,000 km or not a number), joining a container, placing in
-something that is not a container, a placement cycle. `accept` refuses a question id the current check does not ask.
+does not fit (a line of one point, a coordinate beyond 100,000 km or not a number), joining a container or creating a placement cycle. `accept` refuses a question id the current check does not ask.
 Ids are printed with control characters escaped.
 
 ## Next

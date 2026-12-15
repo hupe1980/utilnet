@@ -13,7 +13,7 @@ A cable may end at a station wall a metre from the station point. A service line
 stop exactly at a house. Give stations a reach of two metres and keep houses at
 the default touch distance. A single tolerance could join the wrong house.
 
-Recorded connections take priority. For inferred connections, utilnet keeps the
+Recorded connections take priority over named references, which take priority over geometry. For inferred connections, utilnet keeps the
 evidence and flags unresolved line ends. Enable [sites and through points](@/docs/connections.md)
 when the drawing represents equipment that way.
 
@@ -25,17 +25,17 @@ tracing treats it, and a **kind** in the source's own words, which decides its r
 | Role | Does | Electricity | Fibre | Gas, water, heat |
 |---|---|---|---|---|
 | `Source` | feeds the network | substation | point of presence | station, plant |
-| `Device` | joins or switches lines | cabinet, switch, fuse | distributor, splice closure | valve, substation |
+| `Device` | joins or switches lines | cabinet, switch, fuse | distributor, splice | valve, substation |
 | `Consumer` | takes from it | house connection | end user | service connection |
-| `Line` | carries between them | cable | fibre cable | pipe |
-| `Container` | holds lines, never joins | trench | duct, trench | trench, casing |
+| `Line` | carries between them | cable | fibre, cable | pipe |
+| `Container` | holds members, never joins | trench | duct, splice closure | trench, casing |
 
 Rules of a sector (cable types, fibre counts, pressure levels) run on top of the model, in your code. Nothing in the
 crate knows them.
 
 ## Connection and place
 
-A connection says what is joined: a cable to a cabinet. A placement says where a line lies: in a duct, in a trench.
+A connection says what is joined: a cable to a cabinet. A placement locates a member, such as a splice in a closure or a line in a duct.
 They are kept apart. Two cables in one trench lie side by side and are not joined; a fibre and a power cable can share
 a duct. See [Connections and evidence](@/docs/connections.md).
 

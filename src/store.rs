@@ -1,7 +1,7 @@
 //! Two times for elements and recorded links. A day is a caller-defined ordinal in field time.
 //! Versions order successful commits within one store. Version zero is the empty record.
 
-use crate::{Element, Error, Network, Role};
+use crate::{Element, Error, LineEnd, Network, Role, connect::valid_ends};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -19,9 +19,76 @@ pub enum Edit {
     /// Delete an element and every incident recorded link.
     Remove(String),
     /// Create an undirected recorded link.
-    Link(String, String),
+    Link(LinkRecord),
     /// Delete a recorded link. The drawing may still infer a connection.
     Unlink(String, String),
+}
+
+/// A recorded pair in its original direction. Only the end tuples depend on this order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(deny_unknown_fields))]
+pub struct LinkRecord {
+    /// First id.
+    pub a: String,
+    /// Second id.
+    pub b: String,
+    /// Recorder supplied by the caller, including an explicitly empty name.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub by: Option<String>,
+    /// One or two one-to-one matches in (a, b) order, absent for an ordinary link.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_ends")
+    )]
+    pub ends: Option<Vec<(LineEnd, LineEnd)>>,
+}
+
+impl LinkRecord {
+    /// Replay this record on an existing network, replacing any earlier pair details.
+    pub fn replay(&self, net: &mut Network) -> Result<(), Error> {
+        match (&self.ends, &self.by) {
+            (None, None) => net.link(&self.a, &self.b),
+            (None, Some(by)) => net.link_by(&self.a, &self.b, by),
+            (Some(ends), None) => net.link_ends(&self.a, &self.b, ends),
+            (Some(ends), Some(by)) => net.link_ends_by(&self.a, &self.b, ends, by),
+        }
+    }
+
+    /// Check the end mapping against both roles before publishing a record.
+    pub fn validate_ends(&self, a: Role, b: Role) -> Result<(), Error> {
+        if let Some(ends) = &self.ends {
+            if a != Role::Line || b != Role::Line || !valid_ends(ends) {
+                return Err(Error::InvalidContacts(self.a.clone(), self.b.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "serde")]
+fn read_ends<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<(LineEnd, LineEnd)>>, D::Error> {
+    // Do not reserve memory from an untrusted sequence length.
+    struct Ends;
+    impl<'de> serde::de::Visitor<'de> for Ends {
+        type Value = Vec<(LineEnd, LineEnd)>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("one or two one-to-one end pairs")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut ends = Vec::with_capacity(2);
+            while let Some(pair) = seq.next_element()? {
+                if ends.len() == 2 {
+                    return Err(serde::de::Error::invalid_length(3, &self));
+                }
+                ends.push(pair);
+            }
+            if !valid_ends(&ends) {
+                return Err(serde::de::Error::custom("expected one or two one-to-one end pairs"));
+            }
+            Ok(ends)
+        }
+    }
+    d.deserialize_seq(Ends).map(Some)
 }
 
 /// Refusal of a write or snapshot read.
@@ -87,13 +154,39 @@ pub struct MemoryStore {
 }
 
 impl Edit {
+    /// Create an anonymous recorded pair.
+    pub fn link(a: impl Into<String>, b: impl Into<String>) -> Self {
+        Self::Link(LinkRecord { a: a.into(), b: b.into(), by: None, ends: None })
+    }
+    /// Create an attributed recorded pair.
+    pub fn link_by(a: impl Into<String>, b: impl Into<String>, by: impl Into<String>) -> Self {
+        Self::Link(LinkRecord { a: a.into(), b: b.into(), by: Some(by.into()), ends: None })
+    }
+    /// Create a pair with explicit end matches. The store validates the batch on apply.
+    pub fn link_ends(
+        a: impl Into<String>,
+        b: impl Into<String>,
+        ends: impl Into<Vec<(LineEnd, LineEnd)>>,
+    ) -> Self {
+        Self::Link(LinkRecord { a: a.into(), b: b.into(), by: None, ends: Some(ends.into()) })
+    }
+    /// Create an attributed pair with explicit end matches.
+    pub fn link_ends_by(
+        a: impl Into<String>,
+        b: impl Into<String>,
+        ends: impl Into<Vec<(LineEnd, LineEnd)>>,
+        by: impl Into<String>,
+    ) -> Self {
+        Self::Link(LinkRecord { a: a.into(), b: b.into(), by: Some(by.into()), ends: Some(ends.into()) })
+    }
+
     /// Explicitly touched ids in edit order. A removal also touches its recorded
     /// neighbours at the effective day, which the store resolves against its snapshot.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         let (a, b) = match self {
             Self::Put(e) => (&e.id, None),
             Self::Remove(id) => (id, None),
-            Self::Link(a, b) | Self::Unlink(a, b) => (a, Some(b.as_str())),
+            Self::Link(LinkRecord { a, b, .. }) | Self::Unlink(a, b) => (a, Some(b.as_str())),
         };
         std::iter::once(a.as_str()).chain(b)
     }
@@ -103,20 +196,21 @@ impl Edit {
 #[derive(Clone, Debug, Default)]
 struct Projection {
     roles: BTreeMap<String, Role>,
-    links: BTreeMap<String, BTreeSet<String>>,
+    // A true value means the pair has end matches and both roles must remain lines.
+    links: BTreeMap<String, BTreeMap<String, bool>>,
 }
 
 enum Undo<'a> {
     Role(&'a str, Option<Role>),
-    Edge(&'a str, &'a str, bool),
-    Removed(&'a str, Role, BTreeSet<String>),
+    Edge(&'a str, &'a str, Option<bool>),
+    Removed(&'a str, Role, BTreeMap<String, bool>),
 }
 
 impl Projection {
-    fn edge(&mut self, a: &str, b: &str, present: bool) {
+    fn edge(&mut self, a: &str, b: &str, present: Option<bool>) {
         for (x, y) in [(a, b), (b, a)] {
-            if present {
-                self.links.entry(x.into()).or_default().insert(y.into());
+            if let Some(requires_lines) = present {
+                self.links.entry(x.into()).or_default().insert(y.into(), requires_lines);
             } else if let Some(set) = self.links.get_mut(x) {
                 set.remove(y);
                 if set.is_empty() {
@@ -137,8 +231,8 @@ impl Projection {
             Undo::Edge(a, b, present) => self.edge(a, b, present),
             Undo::Removed(id, role, peers) => {
                 self.roles.insert(id.into(), role);
-                for peer in peers {
-                    self.edge(id, &peer, true);
+                for (peer, requires_lines) in peers {
+                    self.edge(id, &peer, Some(requires_lines));
                 }
             }
         }
@@ -172,6 +266,13 @@ impl Projection {
                 if e.role == Role::Container && self.links.contains_key(&e.id) {
                     return Err(Error::NotConnectable(e.id.clone()).into());
                 }
+                if e.role != Role::Line && self.roles.get(&e.id) == Some(&Role::Line) {
+                    if let Some((peer, _)) =
+                        self.links.get(&e.id).and_then(|peers| peers.iter().find(|(_, required)| **required))
+                    {
+                        return Err(Error::InvalidContacts(e.id.clone(), peer.clone()).into());
+                    }
+                }
                 Some(Undo::Role(&e.id, self.roles.insert(e.id.clone(), e.role)))
             }
             Edit::Remove(id) => {
@@ -182,37 +283,40 @@ impl Projection {
                     return Ok(None);
                 };
                 let peers = self.links.remove(id).unwrap_or_default();
-                for peer in &peers {
-                    self.edge(id, peer, false);
+                for peer in peers.keys() {
+                    self.edge(id, peer, None);
                 }
                 Some(Undo::Removed(id, role, peers))
             }
-            Edit::Link(a, b) | Edit::Unlink(a, b) => {
-                let add = matches!(edit, Edit::Link(..));
-                if add {
-                    if a == b {
-                        return Err(Error::ToItself(a.clone()).into());
-                    }
-                    for id in [a, b] {
-                        match self.roles.get(id) {
-                            None => return Err(Error::UnknownId(id.clone()).into()),
-                            Some(Role::Container) => return Err(Error::NotConnectable(id.clone()).into()),
-                            _ => (),
-                        }
+            Edit::Link(record) => {
+                let (a, b) = (&record.a, &record.b);
+                if a == b {
+                    return Err(Error::ToItself(a.clone()).into());
+                }
+                for id in [a, b] {
+                    match self.roles.get(id) {
+                        None => return Err(Error::UnknownId(id.clone()).into()),
+                        Some(Role::Container) => return Err(Error::NotConnectable(id.clone()).into()),
+                        _ => (),
                     }
                 }
-                if self.links.get(a).is_some_and(|s| s.contains(b)) == add {
-                    if !fresh {
-                        return Ok(None);
-                    }
-                    return Err(if add {
-                        StoreError::DuplicateLink(a.clone(), b.clone())
-                    } else {
-                        StoreError::MissingLink(a.clone(), b.clone())
-                    });
+                record.validate_ends(self.roles[a], self.roles[b])?;
+                if fresh && self.links.get(a).is_some_and(|peers| peers.contains_key(b)) {
+                    return Err(StoreError::DuplicateLink(a.clone(), b.clone()));
                 }
-                self.edge(a, b, add);
-                Some(Undo::Edge(a, b, !add))
+                // A scheduled record supersedes a backdated addition, including its role constraint.
+                self.edge(a, b, Some(record.ends.is_some()));
+                Some(Undo::Edge(a, b, None))
+            }
+            Edit::Unlink(a, b) => {
+                let Some(&prior) = self.links.get(a).and_then(|peers| peers.get(b)) else {
+                    if fresh {
+                        return Err(StoreError::MissingLink(a.clone(), b.clone()));
+                    }
+                    return Ok(None);
+                };
+                self.edge(a, b, None);
+                Some(Undo::Edge(a, b, Some(prior)))
             }
         })
     }
@@ -259,7 +363,7 @@ impl Store for MemoryStore {
                     {
                         self.work.peers += peers.len();
                     }
-                    ids.extend(peers.iter().map(String::as_str));
+                    ids.extend(peers.keys().map(String::as_str));
                 }
             }
         }
@@ -299,7 +403,7 @@ impl Store for MemoryStore {
         }
         // Already validated at commit. Borrow values until the final visible snapshot.
         let mut elements = BTreeMap::new();
-        let mut links: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut links: BTreeMap<&str, BTreeMap<&str, &LinkRecord>> = BTreeMap::new();
         for ((_, v), batch) in self.history.range(..=(day, known)) {
             if *v > known {
                 continue;
@@ -311,15 +415,15 @@ impl Store for MemoryStore {
                     }
                     Edit::Remove(id) => {
                         elements.remove(id.as_str());
-                        for peer in links.remove(id.as_str()).unwrap_or_default() {
+                        for peer in links.remove(id.as_str()).unwrap_or_default().into_keys() {
                             if let Some(set) = links.get_mut(peer) {
                                 set.remove(id.as_str());
                             }
                         }
                     }
-                    Edit::Link(a, b) => {
-                        links.entry(a).or_default().insert(b);
-                        links.entry(b).or_default().insert(a);
+                    Edit::Link(record) => {
+                        links.entry(&record.a).or_default().insert(&record.b, record);
+                        links.entry(&record.b).or_default().insert(&record.a, record);
                     }
                     Edit::Unlink(a, b) => {
                         for (x, y) in [(a, b), (b, a)] {
@@ -336,9 +440,9 @@ impl Store for MemoryStore {
             net.add((*e).clone())?;
         }
         for (a, peers) in links {
-            for b in peers {
+            for (b, record) in peers {
                 if a < b {
-                    net.link(a, b)?;
+                    record.replay(&mut net)?;
                 }
             }
         }
@@ -362,7 +466,7 @@ fn chronological_work_is_local() {
         store.apply(&[put], 0, i).unwrap();
     }
     assert_eq!(store.work.copied, 1000);
-    let links: Vec<_> = (1..100).map(|i| Edit::Link("0".into(), i.to_string())).collect();
+    let links: Vec<_> = (1..100).map(|i| Edit::link("0", i.to_string())).collect();
     store.apply(&links, 1, 1000).unwrap();
     store.apply(&[Edit::Remove("0".into())], 1, 1001).unwrap();
     assert_eq!(store.work.peers, 99);

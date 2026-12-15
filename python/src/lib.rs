@@ -14,6 +14,29 @@ pyo3::create_exception!(
 fn error(e: impl std::fmt::Display) -> PyErr {
     Error::new_err(e.to_string())
 }
+fn parse_contacts(
+    ends: &Bound<'_, pyo3::types::PySequence>,
+) -> PyResult<Vec<(utilnet::LineEnd, utilnet::LineEnd)>> {
+    let n = ends.len()?;
+    if !(1..=2).contains(&n) {
+        return Err(error("expected one or two end pairs"));
+    }
+    let mut pairs = Vec::with_capacity(n);
+    for k in 0..n {
+        let item = ends.get_item(k)?;
+        let (left, right): (&str, &str) = item.extract()?;
+        pairs.push((parse_end(left)?, parse_end(right)?));
+    }
+    Ok(pairs)
+}
+fn parse_end(end: &str) -> PyResult<utilnet::LineEnd> {
+    match end {
+        "start" => Ok(utilnet::LineEnd::Start),
+        "end" => Ok(utilnet::LineEnd::End),
+        _ => Err(error("expected start or end")),
+    }
+}
+
 type Point = (f64, f64);
 fn coord((x, y): Point) -> Coord {
     Coord::new(x, y)
@@ -28,10 +51,11 @@ impl Element {
     #[pyo3(signature=(id,role,kind,at,*,open=false,weight=1))]
     fn point(id: &str, role: &str, kind: &str, at: Point, open: bool, weight: u32) -> PyResult<Self> {
         let r = match role {
+            "container" => Role::Container,
             "source" => Role::Source,
             "device" => Role::Device,
             "consumer" => Role::Consumer,
-            _ => return Err(error("expected source, device or consumer")),
+            _ => return Err(error("expected source, device, consumer or container")),
         };
         Ok(Self(utilnet::Element::point(id, r, kind, coord(at)).with_open(open).with_weight(weight)))
     }
@@ -80,6 +104,13 @@ impl Element {
     fn feeder(&self) -> Option<&str> {
         self.0.feeder.as_deref()
     }
+    fn recorded_only(&self) -> Self {
+        Self(self.0.clone().recorded_only())
+    }
+    #[getter]
+    fn is_recorded_only(&self) -> bool {
+        self.0.recorded_only
+    }
     fn with_feeder(&self, label: &str) -> Self {
         Self(self.0.clone().with_feeder(label))
     }
@@ -93,7 +124,13 @@ impl Element {
 }
 
 #[pyclass(module = "utilnet", frozen, get_all)]
+struct Loop {
+    elements: Vec<String>,
+}
+
+#[pyclass(module = "utilnet", frozen, get_all)]
 struct Hop {
+    field: Option<String>,
     origin: String,
     target: String,
     basis: &'static str,
@@ -103,10 +140,15 @@ struct Hop {
 }
 impl Hop {
     fn new(a: &str, b: &str, basis: &Basis) -> Self {
+        let field = match basis {
+            Basis::Inferred(Evidence::Named { field }) => Some(field.clone()),
+            _ => None,
+        };
         let (basis, evidence, metres, by) = match basis {
             Basis::Recorded { by } => ("recorded", None, None, by.clone()),
             Basis::Inferred(e) => {
                 let (name, metres) = match e {
+                    Evidence::Named { .. } => ("named", None),
                     Evidence::Touch => ("touch", None),
                     Evidence::OnLine => ("on-line", None),
                     Evidence::NearObject { metres } => ("near-object", Some(*metres)),
@@ -117,7 +159,7 @@ impl Hop {
             }
             _ => ("unknown", None, None, None),
         };
-        Self { origin: a.into(), target: b.into(), basis, evidence, metres, by }
+        Self { field, origin: a.into(), target: b.into(), basis, evidence, metres, by }
     }
 }
 #[pyclass(module = "utilnet", frozen, get_all)]
@@ -295,6 +337,31 @@ impl Network {
         }
         .map_err(error)
     }
+    #[pyo3(signature=(a,b,ends,*,by=None))]
+    fn link_ends(
+        &mut self,
+        a: &str,
+        b: &str,
+        ends: &Bound<'_, pyo3::types::PySequence>,
+        by: Option<&str>,
+    ) -> PyResult<()> {
+        let pairs = parse_contacts(ends)?;
+        match by {
+            Some(by) => self.0.link_ends_by(a, b, &pairs, by),
+            None => self.0.link_ends(a, b, &pairs),
+        }
+        .map_err(error)
+    }
+    fn end_contacts(&self, py: Python<'_>, a: &str, b: &str) -> PyResult<Vec<(&'static str, &'static str)>> {
+        let ends = py.detach(|| self.0.end_contacts(a, b)).map_err(error)?;
+        Ok(ends.into_iter().map(|(x, y)| (x.as_str(), y.as_str())).collect())
+    }
+    fn clear_names(&mut self, line: &str, end: &str) -> PyResult<usize> {
+        self.0.clear_names(line, parse_end(end)?).map_err(error)
+    }
+    fn name_end(&mut self, line: &str, end: &str, target: &str, field: &str) -> PyResult<()> {
+        self.0.name_end(line, parse_end(end)?, target, field).map_err(error)
+    }
     fn place(&mut self, inner: &str, outer: &str) -> PyResult<()> {
         self.0.place(inner, outer).map_err(error)
     }
@@ -346,17 +413,8 @@ impl Network {
             pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect()
         }
         let ends = ends.unwrap_or_default();
-        let ends = ends
-            .iter()
-            .map(|(id, end)| {
-                let which = match end.as_str() {
-                    "start" => utilnet::LineEnd::Start,
-                    "end" => utilnet::LineEnd::End,
-                    _ => return Err(error("expected start or end")),
-                };
-                Ok((id.as_str(), which))
-            })
-            .collect::<PyResult<Vec<_>>>()?;
+        let ends =
+            ends.iter().map(|(id, end)| Ok((id.as_str(), parse_end(end)?))).collect::<PyResult<Vec<_>>>()?;
         let score = py.detach(|| self.0.score(&refs(&positive), &refs(&negative), &ends)).map_err(error)?;
         Ok(InferenceScore {
             tp: score.tp,
@@ -441,6 +499,26 @@ impl Network {
     fn basis(&self, a: &str, b: &str) -> PyResult<Option<Hop>> {
         Ok(self.0.basis(a, b).map_err(error)?.map(|e| Hop::new(a, b, e)))
     }
+    fn path(&self, py: Python<'_>, a: &str, b: &str) -> PyResult<Option<Vec<&str>>> {
+        py.detach(|| self.0.path(a, b)).map_err(error)
+    }
+    fn path_with_basis(&self, py: Python<'_>, a: &str, b: &str) -> PyResult<Option<Vec<Hop>>> {
+        py.detach(|| self.0.path_with_basis(a, b))
+            .map(|opt| opt.map(|path| path.into_iter().map(|h| Hop::new(h.from, h.to, h.basis)).collect()))
+            .map_err(error)
+    }
+    fn loops(&self, py: Python<'_>) -> Vec<Loop> {
+        py.detach(|| {
+            self.0
+                .loops()
+                .into_iter()
+                .map(|ring| Loop { elements: ring.elements.into_iter().map(str::to_owned).collect() })
+                .collect()
+        })
+    }
+    fn bypassed_open_points(&self, py: Python<'_>) -> Vec<&str> {
+        py.detach(|| self.0.bypassed_open_points())
+    }
     fn path_to_source_with_basis(&self, py: Python<'_>, id: &str) -> PyResult<Option<Vec<Hop>>> {
         py.detach(|| self.0.path_to_source_with_basis(id))
             .map(|opt| opt.map(|path| path.into_iter().map(|h| Hop::new(h.from, h.to, h.basis)).collect()))
@@ -502,8 +580,26 @@ impl Edit {
         Self(utilnet::Edit::Remove(id))
     }
     #[staticmethod]
-    fn link(a: String, b: String) -> Self {
-        Self(utilnet::Edit::Link(a, b))
+    #[pyo3(signature=(a,b,*,by=None))]
+    fn link(a: String, b: String, by: Option<String>) -> Self {
+        Self(match by {
+            Some(by) => utilnet::Edit::link_by(a, b, by),
+            None => utilnet::Edit::link(a, b),
+        })
+    }
+    #[staticmethod]
+    #[pyo3(signature=(a,b,ends,*,by=None))]
+    fn link_ends(
+        a: String,
+        b: String,
+        ends: &Bound<'_, pyo3::types::PySequence>,
+        by: Option<String>,
+    ) -> PyResult<Self> {
+        let pairs = parse_contacts(ends)?;
+        Ok(Self(match by {
+            Some(by) => utilnet::Edit::link_ends_by(a, b, pairs, by),
+            None => utilnet::Edit::link_ends(a, b, pairs),
+        }))
     }
     #[staticmethod]
     fn unlink(a: String, b: String) -> Self {
@@ -563,5 +659,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MemoryStore>()?;
     m.add_class::<Question>()?;
     m.add_class::<Feeder>()?;
+    m.add_class::<Loop>()?;
     m.add_class::<Hop>()
 }

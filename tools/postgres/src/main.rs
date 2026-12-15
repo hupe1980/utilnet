@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tokio_postgres::{Client, Config, GenericClient, NoTls, types::Json};
 use utilnet::{
-    Coord, Day, Edit, Element, Error, Network, Role, StoreError, Version,
+    Coord, Day, Edit, Element, Error, LinkRecord, Network, Role, StoreError, Version,
     conformance::{Reply, Request, cases},
 };
 
@@ -26,12 +26,12 @@ async fn connect() -> Client {
 #[derive(Default)]
 struct Snapshot {
     elements: BTreeMap<String, Element>,
-    links: BTreeSet<(String, String)>,
+    links: BTreeMap<(String, String), LinkRecord>,
 }
 
 impl Snapshot {
     fn peers(&self, id: &str) -> impl Iterator<Item = &str> {
-        self.links.iter().filter_map(move |(a, b)| {
+        self.links.keys().filter_map(move |(a, b)| {
             if a == id {
                 Some(b.as_str())
             } else if b == id {
@@ -51,30 +51,44 @@ impl Snapshot {
                     if e.role == Role::Container && self.peers(&e.id).next().is_some() {
                         return Err(Error::NotConnectable(e.id.clone()).into());
                     }
+                    if e.role != Role::Line {
+                        for ((a, b), link) in &self.links {
+                            if link.ends.is_some() && (a == &e.id || b == &e.id) {
+                                let other = if a == &e.id { b } else { a };
+                                return Err(Error::InvalidContacts(e.id.clone(), other.clone()).into());
+                            }
+                        }
+                    }
                     self.elements.insert(e.id.clone(), e.clone());
                 }
                 Edit::Remove(id) => {
                     if self.elements.remove(id).is_none() && fresh {
                         return Err(Error::UnknownId(id.clone()).into());
                     }
-                    self.links.retain(|(a, b)| a != id && b != id);
+                    self.links.retain(|(a, b), _| a != id && b != id);
                 }
-                Edit::Link(a, b) | Edit::Unlink(a, b) => {
+                Edit::Link(record) => {
+                    let (a, b) = (&record.a, &record.b);
                     let pair = (a.min(b).clone(), a.max(b).clone());
-                    if matches!(edit, Edit::Link(..)) {
-                        if a == b {
-                            return Err(Error::ToItself(a.clone()).into());
+
+                    if a == b {
+                        return Err(Error::ToItself(a.clone()).into());
+                    }
+                    for id in [a, b] {
+                        let e = self.elements.get(id).ok_or_else(|| Error::UnknownId(id.clone()))?;
+                        if e.role == Role::Container {
+                            return Err(Error::NotConnectable(id.clone()).into());
                         }
-                        for id in [a, b] {
-                            let e = self.elements.get(id).ok_or_else(|| Error::UnknownId(id.clone()))?;
-                            if e.role == Role::Container {
-                                return Err(Error::NotConnectable(id.clone()).into());
-                            }
-                        }
-                        if !self.links.insert(pair) && fresh {
-                            return Err(StoreError::DuplicateLink(a.clone(), b.clone()));
-                        }
-                    } else if !self.links.remove(&pair) && fresh {
+                    }
+                    record.validate_ends(self.elements[a].role, self.elements[b].role)?;
+                    if fresh && self.links.contains_key(&pair) {
+                        return Err(StoreError::DuplicateLink(a.clone(), b.clone()));
+                    }
+                    self.links.insert(pair, record.clone());
+                }
+                Edit::Unlink(a, b) => {
+                    let pair = (a.min(b).clone(), a.max(b).clone());
+                    if self.links.remove(&pair).is_none() && fresh {
                         return Err(StoreError::MissingLink(a.clone(), b.clone()));
                     }
                 }
@@ -88,8 +102,8 @@ impl Snapshot {
         for e in self.elements.into_values() {
             n.add(e)?;
         }
-        for (a, b) in self.links {
-            n.link(&a, &b)?;
+        for link in self.links.into_values() {
+            link.replay(&mut n)?;
         }
         Ok(n)
     }

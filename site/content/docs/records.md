@@ -1,6 +1,6 @@
 +++
 title = "Records and schematics"
-description = "Rebuild a utility network on a field day as known at a particular version, test a store and draw a schematic."
+description = "Rebuild utility network history by field day and record version. Inspect recorded joints, verify a store and draw a schematic."
 weight = 45
 
 [extra]
@@ -21,8 +21,8 @@ let first = book.apply(&[
     Edit::Put(Element::point("S", Role::Source, "station", Coord::new(0., 0.))),
     Edit::Put(switch.clone()),
     Edit::Put(Element::point("H", Role::Consumer, "house", Coord::new(20., 0.))),
-    Edit::Link("S".into(), "K".into()),
-    Edit::Link("K".into(), "H".into()),
+    Edit::link("S", "K"),
+    Edit::link("K", "H"),
 ], 1, 0)?;
 
 let revised = book.apply(&[Edit::Put(switch.with_open(true))], 12, first)?;
@@ -51,9 +51,42 @@ endpoints. Disjoint edits can proceed. Review conflicts before submitting a fres
 A rejected batch leaves the version and all snapshots unchanged. This includes a backdated
 deletion that would break a scheduled link.
 
-Snapshots contain elements and recorded pairs. Choose the same reach on each snapshot to
-compare traces. Keep placements, review answers and author metadata separately. The in-memory
-store keeps roles and neighbours for the latest field state. Writes at or after the maximum
+## Preserving recorded joints
+
+Use `Edit::link` or `Edit::link_by` for ordinary pairs. When a survey identifies
+[which ends meet](@/docs/connections.md#matching-line-ends), use `Edit::link_ends`
+or `Edit::link_ends_by`. Supply each tuple in argument order.
+
+```rust
+use utilnet::{Coord, Edit, Element, LineEnd::{End, Start}, MemoryStore, Store};
+
+let mut book = MemoryStore::new();
+let strand = |id: &str, y| Edit::Put(Element::line(id, "strand",
+    vec![Coord::new(0., y), Coord::new(5., y)]).recorded_only());
+let first = book.apply(&[
+    strand("A", 0.), strand("B", 10.),
+    Edit::link_ends_by("B", "A", [(Start, End)], "survey"),
+], 1, 0)?;
+let revised = book.apply(&[
+    Edit::Unlink("A".into(), "B".into()),
+    Edit::link_ends("A", "B", [(End, Start), (Start, End)]),
+], 2, first)?;
+assert_eq!(book.at(2, first)?.end_contacts("A", "B")?, [(End, Start)]);
+assert_eq!(book.at(2, revised)?.loops().len(), 1);
+# Ok::<(), utilnet::StoreError>(())
+```
+
+A second create on a live pair fails. Unlink and recreate it in one batch to replace
+the entire record, including attribution. Unlink explicit joints before changing a
+line to another role. A scheduled link supersedes an earlier correction on its field day.
+
+Snapshots retain recorded end matches, recorder names and `recorded_only` flags.
+Keep named candidates, placements and review decisions separately. Set the same
+reach on each snapshot to compare traces.
+
+## Storage costs
+
+The in-memory store keeps roles and neighbours for the latest field state. Writes at or after the maximum
 committed day check just the edits and affected links. A failed operation rolls back the batch.
 Earlier corrections rebuild that state and validate later operations before publication.
 Reads replay visible edits in field order. Memory grows with the log, changed ids and live graph.
@@ -67,8 +100,8 @@ Implement `Store` and pass a factory for a fresh isolated network to the same su
 utilnet::conformance::run(utilnet::MemoryStore::new);
 ```
 
-The suite checks visible history, conflicts, rollback and link lifetime. If a database
-accepts raw intervals, also test its constraint directly. For the same network and key,
+The suite checks visible history, conflicts, rollback, link lifetime, recorder names,
+end matches and isolation from inference. For raw intervals, test the database constraint directly. For the same network and key,
 two rows must never overlap in both field time and record time. Serialize conflict checks
 and publication in one transaction.
 

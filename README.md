@@ -8,7 +8,7 @@
 [![guide](https://img.shields.io/badge/guide-hupe1980.github.io%2Futilnet-0f766e)](https://hupe1980.github.io/utilnet/)
 
 **Utility network topology in Rust and Python.** Build a network from GIS geometry,
-trace a customer back to its source and find every element that loses supply after a cut.
+trace supply paths, find closed rings and identify customers affected by a cut.
 Each connection carries evidence. Ambiguous line ends become questions for review.
 
 Use projected coordinates in metres. The same model works for electricity, fibre,
@@ -38,6 +38,8 @@ fn main() -> Result<(), utilnet::Error> {
     assert!(net.check().is_empty()); // nothing left open
     assert_eq!(net.sources_of("H1")?, ["S1"]);
     assert_eq!(net.path_to_source("H1")?, Some(vec!["H1", "C1", "S1"]));
+    assert_eq!(net.path("S1", "H1")?.unwrap(), ["S1", "C1", "H1"]);
+    assert!(net.loops().is_empty());
     assert_eq!(net.connection_count(), 2);
     assert_eq!(net.connection_window(0, 1).next().unwrap().b, "H1");
     assert_eq!(net.elements_behind("C1")?, ["C1", "H1"]);
@@ -51,6 +53,10 @@ fn main() -> Result<(), utilnet::Error> {
 Use `net.iter_connections()` to borrow every pair in ID order. With `serde`,
 [export connections and path hops as JSON](https://hupe1980.github.io/utilnet/docs/connections/#connection-json).
 Use `link_by` to include attribution. A plain `link` omits `by`.
+
+For historical records, use `Edit::link_by` or `Edit::link_ends_by`. A `MemoryStore`
+snapshot preserves the recorder and explicit end matches. Replace an existing pair
+with `Edit::Unlink` and a new link in one batch.
 
 ## Python
 
@@ -79,7 +85,7 @@ assert net.schematic(["L"])["H"] == (12, 0)
 ```
 
 A hop’s `basis` tells you whether a link was recorded or inferred. Check `by`
-for attribution or `evidence` for the geometric reason.
+for attribution or `evidence` for a named field or geometric match.
 
 ## One model for every sector
 
@@ -88,15 +94,42 @@ Use `kind` for your terminology. Rust roles below use lowercase names in Python 
 | Role | Electricity | Fibre | Gas, water, heat |
 |---|---|---|---|
 | `Source` | substation | point of presence | station, plant |
-| `Device` | cabinet, switch, fuse | distributor, splice closure | valve, substation |
+| `Device` | cabinet, switch, fuse | distributor, splice | valve, substation |
 | `Consumer` | house connection | end user, house transfer point | service connection |
-| `Line` | cable | fibre cable | pipe |
-| `Container` | trench | duct, microduct, trench | trench, casing |
+| `Line` | cable | fibre, cable | pipe |
+| `Container` | trench | duct, splice closure | trench, casing |
+
+## Reading a ring
+
+Two lines touching at both distinct ends form one ring. `net.loops()` lists
+the elements of each independent ring in traversal order. The pair appears once in `connections()`.
+Open either line and `bypassed_open_points()` finds the alternate route.
+When the drawing is offset, record the actual ends directly.
+
+```rust
+use utilnet::{Coord, Element, LineEnd::{Start, End}, Network};
+
+let mut net = Network::new();
+for (id, y) in [("A", 0.), ("B", 8.)] {
+    net.add(Element::line(id, "pipe", vec![Coord::new(0., y), Coord::new(10., y)]))?;
+}
+net.link_ends_by("A", "B", &[(Start, Start), (End, End)], "survey")?;
+assert_eq!(net.end_contacts("A", "B")?, [(Start, Start), (End, End)]);
+assert_eq!(net.loops()[0].elements, ["A", "B"]);
+# Ok::<(), utilnet::Error>(())
+```
+
+See [point-to-point routes and rings](https://hupe1980.github.io/utilnet/docs/tracing-and-feeders/#point-to-point-routes-and-rings).
 
 ## Common tasks
 
 | Task | API |
 |---|---|
+| Trace between any two elements | `path`, `path_with_basis` |
+| Record and inspect line ends | `link_ends`, `link_ends_by`, `end_contacts` |
+| Inspect rings and alternative routes | `loops`, `bypassed_open_points` |
+| Resolve a plan reference before geometry | `name_end`, `clear_names` |
+| Model fibres, ports and splices | `recorded_only`, `place`, `link`, `contents`, `within` |
 | Measure gaps before setting a reach per kind | `survey`, `set_reach` |
 | Inspect a connection or a supply path | `basis`, `path_to_source_with_basis` |
 | Review ambiguous connections | `check`, `link`, `separate`, `accept`, `review` |

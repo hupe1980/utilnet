@@ -12,6 +12,7 @@ to review it after a new import.
 
 | Call | Says | Lists for saving |
 |---|---|---|
+| `link_ends(a, b, ends)` | these line ends meet | `end_contacts(a, b)` and the pair’s recorder |
 | `link(a, b)`, `link_by(a, b, who)` | these two are joined | `connections()`, recorded ones with who recorded them |
 | `separate(a, b)` | these two are not joined | `separations()` |
 | `set_open(id, open)` | this switch, fuse or valve is open, or closed | your own data |
@@ -21,12 +22,13 @@ to review it after a new import.
 
 | Question | Answers |
 |---|---|
-| `loose-end` | `link` the end to what it joins; or `accept`: the cable simply ends there |
-| `several-candidates` | `link` the right candidate; or `separate` the wrong ones, and the one left is joined |
-| `no-source` | `link` the part to the network; or `accept`: it is not built or not in service yet |
-| `several-sources` | `set_open` the normally open point between them; or `accept`: the part runs meshed on purpose |
-| `shorter-than-ends` | fix the length in your data; or `accept`: the drawing is schematic |
-| `mixed-feeders` | `separate` a wrong join; or fix the label in your data and `accept` until the next import |
+| `loose-end` | Record a link or accept an intentional dead end. |
+| `several-candidates` | Link the correct candidate or separate incorrect ones. For `conflicting-names`, use `clear_names` and supply the correct reference with `name_end`. |
+| `no-source` | Connect the part or accept it if out of service. |
+| `several-sources` | Mark the open point with `set_open` or accept an intentional mesh. |
+| `source-loop` | Check the ring in traversal order. Correct the switch state or accept the ring separately. |
+| `shorter-than-ends` | Correct the length or accept a schematic drawing. |
+| `mixed-feeders` | Separate a wrong join or correct the feeder label. |
 
 ## Accept
 
@@ -94,8 +96,8 @@ a cabinet moves or the number of people affected changes. Save the network ident
 reach policy and review context alongside the question. Rust callers can persist the
 question with the optional serde feature.
 
-1. Restore the elements and reach, then apply recorded links and saved separations in decision order.
-   The latest link or separation wins for a pair.
+1. Restore elements, reach and named references, then apply recorded links and saved separations in decision order.
+   Use `link_ends` or `link_ends_by` for saved end matches. The latest link or separation wins for a pair.
 2. Restore switch states. Review intentional meshes first because their acceptance changes
    the consumer count on other questions.
 3. Compare each saved question with `review`. Apply or withdraw an acceptance explicitly.

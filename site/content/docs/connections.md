@@ -1,13 +1,13 @@
 +++
 title = "Connections and evidence"
-description = "Check GIS connections, set snapping distances by feature type and export recorded or inferred links as JSON."
+description = "Match line ends by record, field name or geometry. Set GIS snapping distances, inspect evidence and export connections as JSON."
 weight = 20
 
 [extra]
 search_title = "GIS snapping distances and connection evidence"
 +++
 
-A recorded link takes priority over geometry. For other connections, utilnet checks the drawing
+A recorded link takes priority over a named reference. For other connections, utilnet checks the drawing
 and reports the evidence. Inference updates automatically when the network changes.
 
 ## The basis of a connection
@@ -19,6 +19,7 @@ fn describe(basis: &Basis) -> String {
     match basis {
         Basis::Recorded { by: None } => "your data state it".into(),
         Basis::Recorded { by: Some(who) } => format!("recorded by {who}"),
+        Basis::Inferred(Evidence::Named { field }) => format!("identified by {field}"),
         Basis::Inferred(Evidence::Touch) => "within 1 mm".into(),
         Basis::Inferred(Evidence::OnLine) => "a point the line is drawn through".into(),
         Basis::Inferred(Evidence::NearObject { metres }) => format!("{metres} m from exactly one object"),
@@ -28,7 +29,7 @@ fn describe(basis: &Basis) -> String {
 }
 ```
 
-`net.connections()` lists them all, sorted by id; `net.neighbours(id)` gives one element's, each with its basis.
+`net.connections()` lists all pairs in ID order. Use `net.neighbours(id)` for one element and its connection evidence.
 
 ## Browse connections
 
@@ -56,6 +57,7 @@ A borrowed `Hop` from `path_to_source_with_basis` serializes in travel order wit
 [
   {"a":"A","b":"B","basis":"recorded"},
   {"a":"B","b":"C","basis":"recorded","by":"survey"},
+  {"a":"B","b":"K","basis":"inferred","evidence":"named","field":"destination"},
   {"a":"C","b":"D","basis":"inferred","evidence":"near-object","metres":1.5}
 ]
 ```
@@ -64,7 +66,7 @@ A plain `link` omits `by`. A `link_by` includes the supplied name, even an empty
 string. A standalone `Basis` has the same fields without endpoints.
 
 Inferred links carry `evidence`. Only `near-object` and `near-line` include
-`metres`. The values `touch` and `on-line` carry no distance.
+`metres`. A `named` match carries `field`. The values `touch` and `on-line` carry no distance.
 
 ## How a line end is joined
 
@@ -72,12 +74,13 @@ Each end of each line takes the strongest evidence it finds, in this order:
 
 1. **Recorded.** A connection from `link` at this end: the end is left alone. A line recorded as teed into the middle of
    another covers neither of that line's ends.
-2. **Touch.** Exactly one point within 1 mm (`TOUCH`), or points of one [site](#sites): then every point of it. If no
+2. **Named.** One point identified by a [field reference](#named-references). Competing references raise a question.
+3. **Touch.** Exactly one point within 1 mm (`TOUCH`), or points of one [site](#sites): then every point of it. If no
    point, the ends of other lines within 1 mm, as a joint.
-3. **Near an object.** Exactly one object of a kind with a reach, within that reach, or objects of one site: then
+4. **Near an object.** Exactly one object of a kind with a reach, within that reach, or objects of one site: then
    every point of it.
-4. **Near a line.** Exactly one other line within `Reach::lines`, if you set it.
-5. **Otherwise a question:** several candidates, or none.
+5. **Near a line.** Exactly one other line within `Reach::lines`, if you set it.
+6. **Otherwise a question:** several candidates, or none.
 
 Then every point of a kind lines [pass through](#lines-drawn-through-a-point) joins each line it lies on. A pair you
 [separate](@/docs/answers.md#separate) is no candidate anywhere.
@@ -85,8 +88,39 @@ Then every point of a kind lines [pass through](#lines-drawn-through-a-point) jo
 Two lines that cross are not joined. Two cables in one trench lie side by side and are not joined either:
 [placement](#place-is-not-connection) is separate.
 
-When two ends give the same pair different evidence, the strongest wins: recorded, touch, on the line, near an object,
+When two ends give the same pair different evidence, the strongest wins: recorded, named, touch, on the line, near an object,
 near a line, then the shorter distance. The order the data arrive in does not matter.
+
+## Named references
+
+Resolve the name in your import code. Supply each matching point id for the same end.
+A unique match takes priority over drawing distance. Multiple matches give a
+`several-candidates` question with reason `conflicting-names`. Exclude a wrong
+pair with `separate` or confirm a match with `link`. When no eligible reference
+remains, the drawing rules apply. If several fields name the same target, the
+lexically first field supplies the evidence.
+
+To replace a field, call `clear_names(line, end)` and then `name_end` for
+each new match. The return value counts distinct targets removed. A second
+clear returns zero. The opposite end, recorded links and separations remain
+intact. With no references left, eligible drawing matches apply again.
+
+```rust
+use utilnet::{Basis, Coord, Element, Evidence, LineEnd, Network, Role};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    net.add(Element::line("L", "cable", vec![Coord::new(0., 0.), Coord::new(10., 0.)]))?;
+    net.add(Element::point("K", Role::Device, "cabinet", Coord::new(14., 0.)))?;
+    net.name_end("L", LineEnd::End, "K", "destination")?;
+    assert_eq!(net.basis("L", "K")?, Some(&Basis::Inferred(Evidence::Named {
+        field: "destination".into()
+    })));
+    assert_eq!(net.clear_names("L", LineEnd::End)?, 1);
+    assert!(net.path("L", "K")?.is_none());
+    Ok(())
+}
+```
 
 ## Reach, per kind
 
@@ -256,6 +290,44 @@ fn main() -> Result<(), utilnet::Error> {
 A recorded connection is never replaced by an inference, whatever the reach. A recorded partner at a line's end
 settles that end: nothing else is inferred there.
 
+## Matching line ends
+
+For historical snapshots, [record the joints in the edit batch](@/docs/records.md#preserving-recorded-joints).
+
+Use `link_ends` when the record says exactly which ends meet. It works on
+offset drawings and on `recorded_only()` lines. Match the first line’s
+end to the second line’s end in each tuple. Supply one or two tuples.
+An end can occur only once per line in this pair. Invalid edits leave the
+previous connections and answers intact.
+
+```rust
+use utilnet::{Coord, Element, LineEnd::{Start, End}, Network};
+
+let mut net = Network::new();
+for (id, y) in [("A", 0.), ("B", 8.)] {
+    net.add(Element::line(id, "pipe", vec![Coord::new(0., y), Coord::new(10., y)]).recorded_only())?;
+}
+net.link_ends_by("A", "B", &[(End, Start)], "survey")?;
+assert_eq!(net.end_contacts("B", "A")?, [(Start, End)]);
+net.link_ends("A", "B", &[(End, Start), (Start, End)])?;
+assert_eq!(net.connection_count(), 1);
+assert_eq!(net.loops()[0].elements, ["A", "B"]);
+net.set_open("A", true)?;
+assert_eq!(net.bypassed_open_points(), ["A"]);
+# Ok::<(), utilnet::Error>(())
+```
+
+The supplied matches replace the previous set and its attribution. Drawing
+inference can still connect free ends to other elements. A plain `link` or
+`link_by` discards the end details. `separate` removes every joint of the pair.
+
+`end_contacts(a, b)` lists recorded matches or inferred line-end touches
+in the direction requested, with the start of `a` first. It returns an
+empty list for a plain recorded link, an interior tap or an unconnected
+pair. `basis(a, b)` distinguishes those cases. Connection exports and
+route hops retain one shared basis for the pair. Save the recorded matches
+alongside the pair when exporting a network for replay.
+
 ## Place is not connection
 
 ```rust
@@ -278,3 +350,37 @@ fn main() -> Result<(), utilnet::Error> {
 
 Where a line lies says nothing about what it is joined to. A fibre and a power cable in one trench share the trench,
 not a connection.
+
+## Fibres and splices
+
+Represent each independent port, strand and splice as a separate element.
+Use a point container for a passive closure and a line container for a passive
+cable. A cable that also carries a trace of its own can be a regular line.
+Any element can hold members. Only explicit links conduct between
+`recorded_only()` elements, even at identical coordinates. These elements
+also stay out of sites, the end survey and geometric candidate lists.
+
+```rust
+use utilnet::{Coord, Element, Network, Role};
+
+fn main() -> Result<(), utilnet::Error> {
+    let mut net = Network::new();
+    let (a, b, c) = (Coord::new(0., 0.), Coord::new(5., 0.), Coord::new(10., 0.));
+    net.add(Element::container("cable", "bundle", vec![a, b]))?;
+    net.add(Element::point("box", Role::Container, "closure", b))?;
+    net.add(Element::point("port", Role::Source, "port", a).recorded_only())?;
+    net.add(Element::line("in", "strand", vec![a, b]).recorded_only())?;
+    net.add(Element::point("X", Role::Device, "splice", b).recorded_only())?;
+    net.add(Element::line("out", "strand", vec![b, c]).recorded_only())?;
+    net.add(Element::point("home", Role::Consumer, "socket", c).recorded_only())?;
+    net.place("in", "cable")?;
+    net.place("X", "box")?;
+    net.link("port", "in")?;
+    net.link("in", "X")?;
+    net.link("X", "out")?;
+    net.link("out", "home")?;
+    assert_eq!(net.path("port", "home")?.unwrap(), ["port", "in", "X", "out", "home"]);
+    assert!(net.neighbours("box")?.is_empty());
+    Ok(())
+}
+```

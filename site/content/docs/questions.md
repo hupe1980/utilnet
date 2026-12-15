@@ -38,6 +38,7 @@ whole network. Refresh after an answer because priorities can change.
 | `several-candidates:<line>:end` | this end could join several; nothing is joined | the line, then up to eight candidates nearest first |
 | `no-source:<smallest id>` | no source feeds this part | every element of the part, by id |
 | `several-sources:<smallest source in it>` | sources at several places feed this part with no open point between them; the sources of one [site](@/docs/connections.md#sites) are one, and an open source feeds what it is joined to | the sources, open ones beside the part included, by id |
+| `source-loop:<length-prefixed ids>` | one closed basis cycle passes through sources from distinct sites | [cycle members in order](@/docs/tracing-and-feeders.md#point-to-point-routes-and-rings) |
 | `shorter-than-ends:<line>` | the recorded length is shorter than the straight distance between its ends | the line |
 | `mixed-feeders:<feeder id>` | the elements of one feeder state different feeders | the elements against the majority, by id |
 
@@ -65,6 +66,7 @@ fn review(q: &Question) {
 }
 ```
 
+The reason `conflicting-names` means several eligible points were named for this end.
 The total counts distinct direct targets at the deciding step after separations.
 At most eight are shown, ordered by distance then id. A crowded site can have just one
 direct hit. In that case or when the list is truncated, the consumer estimate can omit
@@ -81,7 +83,7 @@ Each consumer counts by its weight: 1 unless set with `with_weight`, so a house 
 | Question | Counts |
 |---|---|
 | inference (loose end, several candidates) | the consumers of the parts its elements touch, when no source or several feed them |
-| no source, several sources | the consumers of the part |
+| no source, several sources, source loop | the consumers of the part |
 | mixed feeders | the consumers behind the elements that disagree, each once |
 | length | none |
 

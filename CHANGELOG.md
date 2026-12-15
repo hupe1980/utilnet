@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0 (2026-12-15)
+
+### Tracing and connectivity
+
+- Trace between any two elements with `path` or `path_with_basis`. Inspect independent rings with `loops` and alternate routes around open elements with `bypassed_open_points`.
+- Resolve line ends by field reference with `name_end`. Remove candidates with `clear_names`. Conflicting targets raise `conflicting-names`.
+- Record one or two joints per line pair with `link_ends` or `link_ends_by`. Inspect matches with `end_contacts`. Preserving both contacts fixes missed rings and incorrect shortcuts.
+- Model isolated ports, fibres and splices with `recorded_only()` and point containers.
+- Preserve recorder names and end matches in historical snapshots in Rust and Python.
+
+### Breaking changes
+
+- Replace `Edit::Link(a, b)` with `Edit::link(a, b)`. The variant carries a `LinkRecord`. Convert JSON link arrays to `{"link":{"a":"A","b":"B"}}` with optional `by` and `ends` fields.
+- Add `recorded_only: false` to Rust element literals or use constructors. Handle `ConflictingNames` in exhaustive ambiguity matches.
+- `place` accepts all roles as hosts. Replace `Error::NotContainer` checks with your own role restrictions.
+- Review `source-loop` separately from `several-sources` for rings through distinct source sites.
+
 ## 0.9.0 (2026-12-15)
 
 ### Breaking changes

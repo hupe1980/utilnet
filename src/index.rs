@@ -244,6 +244,58 @@ impl Index {
         self.count[i]
     }
 
+    pub(crate) fn graph<'a>(&'a self, net: &'a Network) -> &'a [Vec<usize>] {
+        self.pieces.graph.as_deref().unwrap_or_else(|| net.adjacency())
+    }
+
+    pub(crate) fn owner(&self, v: usize) -> usize {
+        self.pieces.owner(v)
+    }
+
+    pub(crate) fn end_node(&self, line: usize, last: bool) -> usize {
+        self.pieces.end_node(line, last)
+    }
+
+    /// Breadth first from every piece of the start. Only endpoints may be open.
+    pub(crate) fn between(&self, net: &Network, a: usize, b: usize) -> Option<Vec<usize>> {
+        // Closed endpoints in different parts cannot meet, even on a split line.
+        if self.part[a] != NONE && self.part[b] != NONE && self.part[a] != self.part[b] {
+            return None;
+        }
+        let graph = self.graph(net);
+        let mut parent = vec![NONE; graph.len()];
+        let mut queue = VecDeque::from(self.nodes(a));
+        for &v in &queue {
+            parent[v] = v;
+        }
+        while let Some(v) = queue.pop_front() {
+            for &w in &graph[v] {
+                if parent[w] != NONE {
+                    continue;
+                }
+                parent[w] = v;
+                let id = self.owner(w);
+                if id == b {
+                    let mut path = vec![b];
+                    let mut x = v;
+                    loop {
+                        path.push(self.owner(x));
+                        if parent[x] == x {
+                            break;
+                        }
+                        x = parent[x];
+                    }
+                    path.reverse();
+                    return Some(path);
+                }
+                if !net.elements[id].open {
+                    queue.push_back(w);
+                }
+            }
+        }
+        None
+    }
+
     /// The nodes of an element: itself, and a cut line's further pieces.
     fn nodes(&self, i: usize) -> Vec<usize> {
         self.pieces.of.get(&i).cloned().unwrap_or_else(|| vec![i])
@@ -411,6 +463,10 @@ impl Pieces {
         if v < self.elements { v } else { self.lines[v - self.elements] }
     }
 
+    fn end_node(&self, line: usize, last: bool) -> usize {
+        if last { self.of.get(&line).and_then(|v| v.last()).copied().unwrap_or(line) } else { line }
+    }
+
     /// Cuts every line at its closed partners of a passed-through kind more than [`TOUCH`] from its ends, in order
     /// along it, the same place by id. Each other partner hangs on the piece at its nearest position along the line:
     /// inference says where it met the line, a recorded partner is measured. An open point is no cut: a line is not
@@ -449,6 +505,9 @@ impl Pieces {
                 .filter(|&x| {
                     let Shape::Point(c) = e[x].shape else { return false };
                     !e[x].open
+                        && !el.recorded_only
+                        && !e[x].recorded_only
+                        && !net.names_pair(l, x)
                         && net.reach.passes(&e[x].kind)
                         && c.distance(s) > TOUCH
                         && c.distance(t) > TOUCH
@@ -486,6 +545,16 @@ impl Pieces {
         let mut graph = vec![Vec::new(); total];
         for (a, list) in adjacent.iter().enumerate() {
             for &b in list.iter().filter(|&&b| a < b) {
+                // Match sides together. A Cartesian product would connect opposite ends.
+                if let Some(contacts) = net.contacts_at(a, b) {
+                    for (left, right) in contacts.sides() {
+                        let u = pieces.end_node(a, left);
+                        let v = pieces.end_node(b, right);
+                        graph[u].push(v);
+                        graph[v].push(u);
+                    }
+                    continue;
+                }
                 for &u in &attach(a, b) {
                     for &v in &attach(b, a) {
                         graph[u].push(v);

@@ -46,10 +46,10 @@ fn element_shapes_are_lowercase() {
 
 #[test]
 fn removing_a_hub_checks_every_affected_endpoint() {
-    use utilnet::{Coord, Edit::*, Element, Role, Store, StoreError};
+    use utilnet::{Coord, Edit, Edit::*, Element, Role, Store, StoreError};
     let put = |id: &str| Put(Element::point(id, Role::Device, "j", Coord::new(0., 0.)));
     let mut store = MemoryStore::new();
-    let v = store.apply(&[put("a"), put("b"), Link("a".into(), "b".into())], i32::MIN, 0).unwrap();
+    let v = store.apply(&[put("a"), put("b"), Edit::link("a", "b")], i32::MIN, 0).unwrap();
     let head = store.apply(&[put("b")], i32::MAX, v).unwrap();
     assert_eq!(store.apply(&[Remove("a".into())], 0, v), Err(StoreError::Conflict(vec!["b".into()])));
     assert_eq!(store.at(i32::MAX, head).unwrap().connections().len(), 1);
@@ -57,11 +57,10 @@ fn removing_a_hub_checks_every_affected_endpoint() {
 
 #[test]
 fn invalid_batches_are_atomic() {
-    use utilnet::{Coord, Edit::*, Element, Role, Store};
+    use utilnet::{Coord, Edit, Edit::*, Element, Role, Store};
     let mut store = MemoryStore::new();
     let a = Put(Element::point("a", Role::Source, "s", Coord::new(0., 0.)));
-    for bad in
-        [Put(Element::line("bad", "l", vec![])), Link("a".into(), "a".into()), Unlink("b".into(), "a".into())]
+    for bad in [Put(Element::line("bad", "l", vec![])), Edit::link("a", "a"), Unlink("b".into(), "a".into())]
     {
         assert!(store.apply(&[a.clone(), bad], 0, 0).is_err());
         assert_eq!(store.head().unwrap(), 0);
@@ -129,6 +128,21 @@ fn drive(name: &str, mutant: &str) -> Result<(), String> {
                 let day = if mutant == "gap" && day == 6 && known == 35 { 5 } else { day };
                 let day = if mutant == "erase" && day == 20 && known == 21 { 19 } else { day };
                 book.at(day, known / 7).map(|mut n| {
+                    if name == "link-details" && day == 10 {
+                        match mutant {
+                            "ends" => n.link_by("A", "B", "survey").unwrap(),
+                            "by" => n.link_by("A", "B", "private").unwrap(),
+                            "flag" => {
+                                let mut changed = utilnet::Network::new();
+                                for mut e in n.elements().cloned() {
+                                    e.recorded_only = false;
+                                    changed.add(e).unwrap();
+                                }
+                                n = changed;
+                            }
+                            _ => (),
+                        }
+                    }
                     if name == "link-life" && day == 6 && known == 14 {
                         assert_eq!(n.path_to_source("B").unwrap(), Some(vec!["B", "A"]));
                         assert_eq!(n.basis("B", "A").unwrap(), Some(&utilnet::Basis::Recorded { by: None }));
@@ -166,6 +180,9 @@ fn portable_cases_reject_mutants() {
         drive(c.name(), "").unwrap();
     }
     for (name, defect, field) in [
+        ("link-details", "by", "basis"),
+        ("link-details", "ends", "end contacts"),
+        ("link-details", "flag", "recorded_only"),
         ("scheduled", "body", "open"),
         ("scheduled", "accepted", "acceptance"),
         ("stale", "apart", "separation"),
@@ -218,7 +235,7 @@ fn mixed_timelines() {
         }
         Ok((points, joined))
     }
-    let link = || Link("A".into(), "B".into());
+    let link = || Edit::link("A", "B");
     let unlink = || Unlink("A".into(), "B".into());
     let remove = || Remove("A".into());
     let a = |kind: &str| Put(Element::point("A", Role::Source, kind, Coord::new(0., 0.)));
@@ -433,5 +450,104 @@ fn proximity_distance_bounds() {
     for metres in [0., 300_000_000.] {
         let wire = json!({"evidence":"near-line","metres":metres});
         assert_eq!(to_value(from_value::<Evidence>(wire.clone()).unwrap()).unwrap(), wire);
+    }
+}
+
+mod details {
+    use utilnet::{
+        Basis, Coord, Edit, Element, Error,
+        LineEnd::{End, Start},
+        MemoryStore, Role, Store, StoreError,
+    };
+
+    fn line(id: &str, y: f64) -> Edit {
+        Edit::Put(Element::line(id, "strand", vec![Coord::new(0., y), Coord::new(5., y)]).recorded_only())
+    }
+    fn book() -> MemoryStore {
+        let mut book = MemoryStore::new();
+        book.apply(&[line("A", 0.), line("B", 10.)], 0, 0).unwrap();
+        book
+    }
+    fn joint() -> Edit {
+        Edit::link_ends_by("B", "A", [(Start, End), (End, Start)], "survey")
+    }
+    fn change() -> Edit {
+        Edit::Put(Element::point("A", Role::Device, "point", Coord::new(0., 0.)))
+    }
+
+    #[test]
+    fn restored_pair_forgets_details() {
+        let mut s = book();
+        s.apply(&[joint()], 1, 1).unwrap();
+        assert_eq!(
+            s.apply(&[Edit::Remove("B".into())], 2, 1),
+            Err(StoreError::Conflict(vec!["A".into(), "B".into()]))
+        );
+        s.apply(&[Edit::Remove("A".into()), line("A", 0.), Edit::link("A", "B")], 2, 2).unwrap();
+        let old = s.at(2, 2).unwrap();
+        assert_eq!(old.loops().len(), 1);
+        assert_eq!(old.end_contacts("A", "B").unwrap(), [(Start, End), (End, Start)]);
+        assert_eq!(
+            old.path_with_basis("A", "B").unwrap().unwrap()[0].basis,
+            &Basis::Recorded { by: Some("survey".into()) }
+        );
+        let current = s.at(2, 3).unwrap();
+        assert!(current.loops().is_empty());
+        assert!(current.end_contacts("A", "B").unwrap().is_empty());
+        assert_eq!(current.basis("B", "A").unwrap(), Some(&Basis::Recorded { by: None }));
+    }
+
+    #[test]
+    fn scheduled_contacts_reject_backdated_role_change() {
+        let mut s = book();
+        s.apply(&[joint()], 10, 1).unwrap();
+        assert_eq!(
+            s.apply(&[change()], 5, 2),
+            Err(StoreError::Invalid(Error::InvalidContacts("B".into(), "A".into())))
+        );
+        assert_eq!(s.head(), Ok(2));
+        s.apply(&[Edit::link("A", "B")], 5, 2).unwrap();
+        assert!(s.at(9, 3).unwrap().loops().is_empty());
+        assert_eq!(s.at(10, 3).unwrap().loops().len(), 1);
+        for drop in [Edit::Remove("A".into()), Edit::Unlink("A".into(), "B".into())] {
+            assert!(s.apply(&[drop, Edit::Remove("absent".into())], 11, 3).is_err());
+            assert_eq!(
+                s.apply(&[change()], 11, 3),
+                Err(StoreError::Invalid(Error::InvalidContacts("A".into(), "B".into())))
+            );
+        }
+        let mut s = book();
+        s.apply(&[Edit::link_by("A", "B", "")], 10, 1).unwrap();
+        s.apply(&[joint()], 5, 2).unwrap();
+        assert_eq!(s.at(9, 3).unwrap().loops().len(), 1);
+        s.apply(&[change()], 11, 3).unwrap();
+        assert_eq!(
+            s.at(11, 4).unwrap().basis("A", "B").unwrap(),
+            Some(&Basis::Recorded { by: Some(String::new()) })
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn link_wire() {
+        use serde_json::{from_value, json, to_value};
+        let edit = Edit::link_ends_by("B", "A", [(Start, End)], "survey");
+        let value = json!({"link":{"a":"B","b":"A","by":"survey","ends":[["start","end"]]}});
+        assert_eq!(to_value(&edit).unwrap(), value);
+        assert_eq!(from_value::<Edit>(value).unwrap(), edit);
+        assert_eq!(to_value(Edit::link("A", "B")).unwrap(), json!({"link":{"a":"A","b":"B"}}));
+        for ends in [json!([]), json!([["start", "end"], ["start", "start"]])] {
+            assert!(from_value::<Edit>(json!({"link":{"a":"B","b":"A","ends":ends}})).is_err());
+        }
+        assert!(from_value::<Edit>(json!({"link":{"a":"A","b":"B","end":[]}})).is_err());
+    }
+    #[cfg(feature = "serde")]
+    #[test]
+    fn oversized_history_ends() {
+        let msg = serde_json::from_str::<Edit>(
+            r#"{"link":{"a":"a","b":"b","ends":[["start","end"],["end","start"],["end","end"],INVALID"#,
+        )
+        .unwrap_err();
+        assert!(msg.to_string().contains("invalid length 3"), "{msg}");
     }
 }

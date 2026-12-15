@@ -18,7 +18,7 @@ text = "What settles a question: `link`, `separate`, `set_open` or `accept`. Ans
 [[extra.terms]]
 term = "Basis"
 also = "provenance"
-text = "How a connection is known. A recorded link can carry attribution. An inferred link carries geometric evidence."
+text = "How a connection is known. A recorded link can carry attribution. An inferred link carries a field reference or geometric evidence."
 
 [[extra.terms]]
 term = "Candidate"
@@ -41,7 +41,7 @@ text = "What a question puts at stake: the end users, consumers counted by weigh
 [[extra.terms]]
 term = "Container"
 also = "duct, trench, casing"
-text = "An element that holds lines without joining them. Placement, not connection."
+text = "A passive point or line that holds members without joining them."
 
 [[extra.terms]]
 term = "Device"
@@ -59,7 +59,7 @@ text = "A source, device, consumer, line or container, with the id of the source
 
 [[extra.terms]]
 term = "Evidence"
-text = "Geometry supporting an inferred connection. The values are `touch`, `on-line`, `near-object` and `near-line`. The two proximity types include a distance in metres."
+text = "An inferred connection can cite a named field (`named`) or geometry. The geometric values are `touch`, `on-line`, `near-object` and `near-line`. The two proximity types include a distance in metres."
 
 [[extra.terms]]
 term = "Feeder"
@@ -70,6 +70,11 @@ text = "What hangs together behind its sources up to the open points. Complete w
 term = "Kind"
 also = "asset type, feature class"
 text = "The source's own word for an element, such as `station` or `NAYY 4x150`. Reach is set per kind."
+
+[[extra.terms]]
+term = "Loop"
+also = "ring, cycle"
+text = "One independent closed route in the cycle basis. A bypassed open point has two sides that remain connected via another route."
 
 [[extra.terms]]
 term = "Loose end"

@@ -2,7 +2,8 @@
 //!
 //! Use projected coordinates in metres. A [survey](Network::survey) measures gaps at line ends.
 //! Set a [reach](Reach) per kind of object and record known connections with [Network::link].
-//! Recorded connections take priority. Ambiguous ends become [questions](Question) for review.
+//! Recorded links take priority over [named references](Network::name_end), then geometry.
+//! Ambiguous ends become [questions](Question) for review.
 //!
 //! Trace the result with [Network::path_to_source_with_basis], identify affected customers
 //! with [Network::consumers_behind] or query a historical snapshot with [MemoryStore].
@@ -31,9 +32,12 @@
 //! | Step | Call |
 //! |---|---|
 //! | Build | [`Network::add`] with [`Element::point`], [`Element::line`], [`Element::container`] |
-//! | Measure | [`Network::survey`]: how far each line end stops from what lies around it, per kind, to set reach from |
+//! | Measure | [`Network::survey`] measures gaps by object kind |
+//! | Resolve | [`Network::name_end`] for field references, [`Element::recorded_only`] for isolated terminals |
+//! | Inspect | [`Network::path`], [`Network::path_with_basis`], [`Network::loops`], [`Network::bypassed_open_points`] |
 //! | Infer | [`Network::set_reach`]: a [`Reach`] per kind of object, [sites](Reach::sites) (listed by [`Network::sites`]), kinds lines pass [through](Reach::through) |
-//! | Record | [`Network::link`], [`Network::link_by`] (connections the data state), [`Network::place`] (cable in duct in trench) |
+//! | Joints | [`Network::link_ends`], [`Network::link_ends_by`], [`Network::end_contacts`] |
+//! | Record | [`Network::link`], [`Network::link_by`] for connections, [`Network::place`] for containment |
 //! | Evaluate | [`Network::score`] compares inferred pairs with independent reference labels |
 //! | Ask | [`Network::check`] or [`Network::check_limit`] for the highest priority questions |
 //! | Answer | [`Network::accept`], [`Network::separate`], [`Network::set_open`]; saved with [`Network::accepted`] and [`Network::separations`] |
@@ -69,10 +73,12 @@ mod feeder;
 mod geom;
 mod index;
 mod layout;
+mod rings;
+pub use rings::Loop;
 mod score;
 pub use score::{InferenceScore, ScoreError};
 mod store;
-pub use store::{Day, Edit, MemoryStore, Store, StoreError, Version};
+pub use store::{Day, Edit, LinkRecord, MemoryStore, Store, StoreError, Version};
 pub use trace::Hop;
 mod survey;
 mod trace;
@@ -141,7 +147,7 @@ pub enum Role {
     Consumer,
     /// Carries between them: a cable, fibre, pipe or radio link.
     Line,
-    /// Holds lines without joining them: a duct, a trench, a manhole route.
+    /// Holds members without joining them, such as a duct or splice closure.
     Container,
 }
 
@@ -149,7 +155,7 @@ pub enum Role {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(rename_all = "lowercase"))]
 pub enum Shape {
-    /// Sources, devices and consumers.
+    /// Sources, devices, consumers and point containers.
     Point(Coord),
     /// Lines and containers, from one end to the other.
     Line(Vec<Coord>),
@@ -169,6 +175,9 @@ pub struct Element {
     pub shape: Shape,
     /// An open point: a switch, fuse or valve that is open. Tracing reaches it and stops there.
     pub open: bool,
+    /// Only recorded links can join this element. Useful for independent terminals at the same place.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "std::ops::Not::not"))]
+    pub recorded_only: bool,
     /// The recorded length in metres, if the source states one.
     #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
     pub length: Option<f64>,
@@ -197,7 +206,7 @@ impl Element {
     /// This performs the same geometry checks as [Network::add] without inserting anything.
     pub fn validate(&self) -> Result<(), Error> {
         let fits = match (&self.shape, self.role) {
-            (Shape::Point(c), Role::Source | Role::Device | Role::Consumer) => finite(*c),
+            (Shape::Point(c), Role::Source | Role::Device | Role::Consumer | Role::Container) => finite(*c),
             (Shape::Line(points), Role::Line | Role::Container) => {
                 points.len() >= 2 && points.iter().all(|c| finite(*c))
             }
@@ -209,7 +218,7 @@ impl Element {
         Ok(())
     }
 
-    /// A source, device or consumer at a point.
+    /// A source, device, consumer or container at a point.
     pub fn point(id: impl Into<String>, role: Role, kind: impl Into<String>, at: Coord) -> Element {
         Element {
             id: id.into(),
@@ -217,6 +226,7 @@ impl Element {
             kind: kind.into(),
             shape: Shape::Point(at),
             open: false,
+            recorded_only: false,
             length: None,
             feeder: None,
             weight: 1,
@@ -231,6 +241,7 @@ impl Element {
             kind: kind.into(),
             shape: Shape::Line(points),
             open: false,
+            recorded_only: false,
             length: None,
             feeder: None,
             weight: 1,
@@ -240,6 +251,12 @@ impl Element {
     /// A container (duct, trench) along these points.
     pub fn container(id: impl Into<String>, kind: impl Into<String>, points: Vec<Coord>) -> Element {
         Element { role: Role::Container, ..Element::line(id, kind, points) }
+    }
+
+    /// Exclude this element from spatial and named inference, including the end survey.
+    pub fn recorded_only(mut self) -> Self {
+        self.recorded_only = true;
+        self
     }
 
     /// Marks the element as an open point.
@@ -266,7 +283,7 @@ impl Element {
         self
     }
 
-    /// The two ends of a line or container; `None` for a point.
+    /// The two ends of a line-shaped element. Points return `None`.
     pub fn ends(&self) -> Option<[Coord; 2]> {
         match &self.shape {
             Shape::Line(points) => Some([*points.first()?, *points.last()?]),
@@ -312,13 +329,15 @@ pub enum Error {
     /// The shape does not fit the role: a point for a line, a line of fewer than two points, a coordinate that is not
     /// a plausible number of metres (finite, within 100,000 km).
     Shape(String),
-    /// Containers hold lines; they are not joined.
+    /// Containers hold members; they are not joined.
     NotConnectable(String),
-    /// Only a container can hold something: this element is not one.
-    NotContainer(String),
+    /// An invalid end, target or field for a named connection.
+    InvalidReference(String),
+    /// A recorded end mapping needs two lines and one or two one-to-one end pairs.
+    InvalidContacts(String, String),
     /// An element cannot be joined to itself or placed in itself.
     ToItself(String),
-    /// Placing it there would make a container lie in itself.
+    /// Placing it there would make an element lie in itself.
     PlacementCycle(String, String),
     /// The current [`check`](Network::check) asks no question with this id, accepted ones included: a typo, or one
     /// the data no longer raise.
@@ -332,12 +351,18 @@ impl fmt::Display for Error {
             Error::UnknownId(id) => write!(f, "{}: no such element", Shown(id)),
             Error::Shape(id) => write!(f, "{}: shape does not fit the role", Shown(id)),
             Error::NotConnectable(id) => {
-                write!(f, "{}: a container holds lines and is not joined", Shown(id))
+                write!(f, "{}: a container holds members and is not joined", Shown(id))
             }
-            Error::NotContainer(id) => write!(f, "{}: not a container, so nothing can lie in it", Shown(id)),
+            Error::InvalidContacts(a, b) => write!(
+                f,
+                "{} and {}: expected two lines and one or two end pairs with no repeated side",
+                Shown(a),
+                Shown(b)
+            ),
+            Error::InvalidReference(id) => write!(f, "{}: invalid named reference", Shown(id)),
             Error::ToItself(id) => write!(f, "{}: refers to itself", Shown(id)),
             Error::PlacementCycle(inner, outer) => {
-                write!(f, "{} in {}: a container would lie in itself", Shown(inner), Shown(outer))
+                write!(f, "{} in {}: an element would lie in itself", Shown(inner), Shown(outer))
             }
             Error::UnknownQuestion(id) => write!(f, "{}: no such question in the current check", Shown(id)),
         }
@@ -381,8 +406,11 @@ pub struct Network {
     pub(crate) links: Vec<Link>,
     /// (smaller index, larger index) → position in `links`.
     pub(crate) pairs: HashMap<(usize, usize), usize>,
-    /// (inner, outer)
-    pub(crate) placements: Vec<(usize, usize)>,
+    /// Recorded contact masks keyed by ascending element id, independent of insertion order.
+    pub(crate) recorded_contacts: HashMap<(usize, usize), u8>,
+    pub(crate) names: std::collections::BTreeMap<(usize, LineEnd), std::collections::BTreeMap<usize, String>>,
+    parents: HashMap<usize, BTreeSet<usize>>,
+    children: HashMap<usize, BTreeSet<usize>>,
     /// The ids of accepted questions.
     pub(crate) accepted: BTreeSet<String>,
     /// Pairs (smaller index, larger index) answered as not joined.
@@ -453,12 +481,13 @@ impl Network {
     /// evidence, in this order:
     ///
     /// 1. **Recorded:** a connection from [`link`](Network::link) at this end; the end is left alone.
-    /// 2. **Touch:** exactly one point within [`TOUCH`], or points of one [site](Reach::sites) (then all of it); if
+    /// 2. **Named:** one target from [`Network::name_end`]. Competing targets raise a question.
+    /// 3. **Touch:** exactly one point within [`TOUCH`], or points of one [site](Reach::sites) (then all of it); if
     ///    there is none, every end of another line within it (up to [`CANDIDATES`]).
-    /// 3. **Near an object:** exactly one object of a kind with a reach within that reach, or objects of one site
+    /// 4. **Near an object:** exactly one object of a kind with a reach within that reach, or objects of one site
     ///    (then all of it).
-    /// 4. **Near another line:** exactly one other line within [`Reach::lines`], if set.
-    /// 5. Otherwise a question: several candidates, or none. Read them with [`check`](Network::check).
+    /// 5. **Near another line:** exactly one other line within [`Reach::lines`], if set.
+    /// 6. Otherwise a question: several candidates, or none. Read them with [`check`](Network::check).
     ///
     /// Points of a kind lines pass through ([`Reach::through`]) join every line they lie on, and tracing reads such a
     /// line as its pieces between them. Pairs answered as not
@@ -478,7 +507,7 @@ impl Network {
         &self.reach
     }
 
-    /// Records a connection the source data state, such as a cable that names the cabinet it ends in, or an answer to
+    /// Records a connection the source data state, such as an explicit terminal pair or an answer to
     /// a [`Question`].
     ///
     /// A recorded connection is never replaced by an inferred one: inference leaves a line's end alone where that
@@ -507,9 +536,19 @@ impl Network {
 
     fn record(&mut self, a: &str, b: &str, by: Option<String>) -> Result<(), Error> {
         let (i, j) = self.pair(a, b)?;
+        self.record_pair(i, j, by, None);
+        Ok(())
+    }
+
+    fn record_pair(&mut self, i: usize, j: usize, by: Option<String>, contacts: Option<u8>) {
         self.changed();
         let key = (i.min(j), i.max(j));
         self.apart.remove(&key);
+        if let Some(mask) = contacts {
+            self.recorded_contacts.insert(self.contact_key(i, j), mask);
+        } else if !self.recorded_contacts.is_empty() {
+            self.recorded_contacts.remove(&self.contact_key(i, j));
+        }
         let basis = Basis::Recorded { by };
         match self.pairs.get(&key) {
             Some(&k) => self.links[k].basis = basis,
@@ -518,7 +557,6 @@ impl Network {
                 self.links.push(Link { a: i, b: j, basis });
             }
         }
-        Ok(())
     }
 
     /// Recorded connections, then inferred ones.
@@ -543,6 +581,7 @@ impl Network {
     /// Removes the connection between a pair, if there is one.
     pub(crate) fn unjoin(&mut self, a: usize, b: usize) {
         let Some(k) = self.pairs.remove(&(a.min(b), a.max(b))) else { return };
+        self.recorded_contacts.remove(&self.contact_key(a, b));
         self.links.swap_remove(k);
         if let Some(moved) = self.links.get(k) {
             self.pairs.insert((moved.a.min(moved.b), moved.a.max(moved.b)), k);
@@ -662,34 +701,31 @@ impl Network {
 
     /// Records that `inner` lies in `outer`: a cable in a duct, a duct in a trench or in a larger duct.
     ///
-    /// A line may lie in several containers one after the other along its way.
+    /// Any element can hold members. Placing a terminal in a device or a strand in a line
+    /// leaves all connections unchanged. Multiple parents are allowed.
     pub fn place(&mut self, inner: &str, outer: &str) -> Result<(), Error> {
         let (i, o) = (self.index_of(inner)?, self.index_of(outer)?);
         if i == o {
             return Err(Error::ToItself(inner.to_string()));
         }
-        if self.elements[o].role != Role::Container {
-            return Err(Error::NotContainer(outer.to_string()));
-        }
         if self.within_indices(o).contains(&i) {
             return Err(Error::PlacementCycle(inner.to_string(), outer.to_string()));
         }
-        if !self.placements.contains(&(i, o)) {
-            self.placements.push((i, o));
-        }
+        self.parents.entry(i).or_default().insert(o);
+        self.children.entry(o).or_default().insert(i);
         Ok(())
     }
 
-    /// What lies directly in a container, by id.
+    /// What lies directly in an element, by id.
     pub fn contents(&self, outer: &str) -> Result<Vec<&str>, Error> {
         let o = self.index_of(outer)?;
         let mut out: Vec<&str> =
-            self.placements.iter().filter(|p| p.1 == o).map(|p| self.elements[p.0].id.as_str()).collect();
+            self.children.get(&o).into_iter().flatten().map(|&k| self.elements[k].id.as_str()).collect();
         out.sort_unstable();
         Ok(out)
     }
 
-    /// Every container an element lies in, directly or through others, nearest first: the duct, then the trench around
+    /// Every element it lies in, directly or through others, nearest first: the duct, then the trench around
     /// it.
     pub fn within(&self, inner: &str) -> Result<Vec<&str>, Error> {
         let i = self.index_of(inner)?;
@@ -699,12 +735,16 @@ impl Network {
     /// Breadth first outwards, each ring sorted by id.
     fn within_indices(&self, i: usize) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
+        if !self.parents.contains_key(&i) {
+            return out;
+        }
+        let mut seen = std::collections::HashSet::new();
         let mut ring = vec![i];
         while !ring.is_empty() {
             let mut next: Vec<usize> = Vec::new();
-            for &k in &ring {
-                for &(inner, outer) in &self.placements {
-                    if inner == k && !out.contains(&outer) && !next.contains(&outer) {
+            for k in ring {
+                for &outer in self.parents.get(&k).into_iter().flatten() {
+                    if seen.insert(outer) {
                         next.push(outer);
                     }
                 }
@@ -781,6 +821,11 @@ mod tests {
         for (id, x) in [("Z", 0.), ("A", 10.)] {
             n.add(Element::point(id, Role::Device, "p", Coord::new(x, 0.))).unwrap();
         }
+        assert!(n.bypassed_open_points().is_empty());
+        assert!(n.inference.get().is_none());
+        assert_eq!(n.path("L", "A").unwrap().unwrap(), ["L", "A"]);
+        assert_eq!(n.path_with_basis("L", "Z").unwrap().unwrap().len(), 1);
+        assert!(n.cache.get().is_none());
         let verify = |n: &Network| {
             let links = n.connections();
             for e in n.elements() {
