@@ -173,3 +173,31 @@ With only positive labels, a perfect judged precision says little about wrong
 joins. Check `score.unknown` and `score.judged` alongside `score.fp`.
 Rates with no denominator are `None`. Use `score.excluded` to audit unmapped
 or invalid references. A recorded pair contributes only to `score.recorded`.
+
+## Preview isolation and page through findings
+
+```python
+from utilnet import Element, Network
+
+net = Network()
+net.add(Element.line("P", "pipe", [(0, 0), (10, 0)]).recorded_only())
+for source, valve in [("S1", "A"), ("S2", "B")]:
+    net.add(Element.point(source, "source", "tank", (0, 0)).recorded_only())
+    net.add(Element.point(valve, "device", "valve", (0, 0)).recorded_only())
+    net.link(source, valve)
+    net.link(valve, "P")
+
+preview = net.isolation("P", ["A", "B"])
+assert preview.outcome == "isolated" and preview.boundary == ["A", "B"]
+assert net.isolation("P", ["A"]).outcome == "unblocked"
+assert net.check(20, offset=0)[0].key == "several-sources"
+```
+
+Supply both the closed line and the eligible closed devices. Inspect the
+surviving `path` for an unblocked line, or `consumers` and `weight` for a verified
+joint cut. An initially unsupplied line returns `already-unfed`. The preview
+keeps switch states unchanged. A boundary can include redundant controls.
+Use it for topology review only.
+
+Fetch the next findings with `net.check(20, offset=20)`. Only visible questions
+count toward the offset. Start again at zero after an edit or answer.

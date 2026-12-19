@@ -7,12 +7,19 @@
 
 [![guide](https://img.shields.io/badge/guide-hupe1980.github.io%2Futilnet-0f766e)](https://hupe1980.github.io/utilnet/)
 
-**Utility network topology in Rust and Python.** Build a network from GIS geometry,
-trace supply paths, find closed rings and identify customers affected by a cut.
-Each connection carries evidence. Ambiguous line ends become questions for review.
+**Build utility network topology from GIS data in Rust or Python.** Trace supply
+paths, preview isolation and find customers affected by a cut. Each connection
+carries evidence. Ambiguous line ends stay open for review.
 
-Use projected coordinates in metres. The same model works for electricity, fibre,
-gas, water and district heating.
+Use projected metres for electricity, fibre, gas, water and district heating.
+
+## Status
+
+Tests compare traces and isolation previews with independent searches on invented
+networks. Store tests run against PostgreSQL.
+
+Field accuracy depends on your data and reach settings. A trace cannot certify
+safe switching or physical feasibility.
 
 ## Rust
 
@@ -114,6 +121,17 @@ assert_eq!(net.loops()[0].elements, ["A", "B"]);
 
 See [point-to-point routes and rings](https://hupe1980.github.io/utilnet/docs/tracing-and-feeders/#point-to-point-routes-and-rings).
 
+## Review and isolation
+
+Use `net.check_window(20, 20)` in Rust or `net.check(20, offset=20)` in Python
+for the second page of questions. Restart after edits or answers. An incomplete
+impact means the reviewer may need more evidence.
+
+Run `cargo run --example village` to preview a pipe supplied from two sides.
+`net.isolation("P", &["A", "B"])` checks the devices together. It reports a
+verified boundary and newly unfed consumers, a surviving route with evidence,
+or an already unfed pipe. The example also traces a home to its fibre port.
+
 ## Common tasks
 
 | Task | API |
@@ -127,6 +145,7 @@ See [point-to-point routes and rings](https://hupe1980.github.io/utilnet/docs/tr
 | Inspect a connection or a supply path | `basis`, `path_to_source_with_basis` |
 | Review ambiguous connections | `check`, `link`, `separate`, `accept`, `review` |
 | Compare inferred pairs with independent labels | `score` |
+| Preview a joint cut without changing switch states | `isolation` |
 | Identify outages and feeder boundaries | `elements_behind`, `consumers_behind`, `feeders` |
 | [Start a record](https://hupe1980.github.io/utilnet/docs/records/#start-a-record-from-a-network) and query its history | `record_edits`, `Store::apply`, `at` |
 | [Correct a named end](https://hupe1980.github.io/utilnet/docs/records/#named-ends) | `Edit::clear_names`, `Edit::name_end` |

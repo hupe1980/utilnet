@@ -162,6 +162,12 @@ fn every_change_equals_a_fresh_build() {
                 },
             };
             let again = fresh(&net);
+            let mut rows = again.check();
+            rows.sort_unstable_by(|a, b| b.consumers.cmp(&a.consumers).then(a.id.cmp(&b.id)));
+            let size = 1 + step % 5;
+            let pages =
+                (0..=rows.len()).step_by(size).flat_map(|i| net.check_window(i, size)).collect::<Vec<_>>();
+            assert_eq!(pages, rows, "seed {seed}, step {step}");
             let (x, y) = (answers(&again), answers(&net));
             if x != y {
                 let diff: Vec<String> = x

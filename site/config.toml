@@ -1,6 +1,6 @@
 base_url = "https://hupe1980.github.io/utilnet"
 title = "utilnet"
-description = "Build utility networks from GIS data in Rust or Python. Trace supply paths, detect loops, assess outage impact and query network history."
+description = "Trace utility networks from GIS data in Rust or Python. Preview isolation, find affected customers and review uncertain connections."
 default_language = "en"
 author = "hupe1980"
 
@@ -23,11 +23,11 @@ light_theme = "ayu-light"
 dark_theme = "ayu-dark"
 
 [extra]
-title_long = "utilnet | Utility network topology in Rust and Python"
+title_long = "Utility network topology and tracing in Rust and Python | utilnet"
 msrv = "1.85"
 # Structured data for the current release.
-version = "0.11.0"
-reviewed = "2026-12-15"
+version = "0.12.0"
+reviewed = "2026-12-20"
 repository = "https://github.com/hupe1980/utilnet"
 crate_name = "utilnet"
 crates_io = "https://crates.io/crates/utilnet"

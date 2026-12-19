@@ -129,6 +129,7 @@ struct Loop {
 }
 
 #[pyclass(module = "utilnet", frozen, get_all)]
+#[derive(Clone)]
 struct Hop {
     field: Option<String>,
     origin: String,
@@ -137,6 +138,15 @@ struct Hop {
     evidence: Option<&'static str>,
     metres: Option<f64>,
     by: Option<String>,
+}
+#[pyclass(module = "utilnet", frozen, get_all)]
+#[derive(Default)]
+struct Isolation {
+    outcome: &'static str,
+    boundary: Vec<String>,
+    consumers: Vec<String>,
+    weight: Option<u64>,
+    path: Vec<Hop>,
 }
 impl Hop {
     fn new(a: &str, b: &str, basis: &Basis) -> Self {
@@ -514,6 +524,29 @@ impl Network {
             .map(|opt| opt.map(|path| path.into_iter().map(|h| Hop::new(h.from, h.to, h.basis)).collect()))
             .map_err(error)
     }
+    /// Preview a closed line with caller-selected closed controls, without switching them.
+    fn isolation(&self, py: Python<'_>, target: &str, controls: Vec<String>) -> PyResult<Isolation> {
+        py.detach(|| {
+            let ids = controls.iter().map(String::as_str).collect::<Vec<_>>();
+            Ok(match self.0.isolation(target, &ids).map_err(error)? {
+                utilnet::Isolation::AlreadyUnfed => {
+                    Isolation { outcome: "already-unfed", ..Default::default() }
+                }
+                utilnet::Isolation::Unblocked { path } => Isolation {
+                    outcome: "unblocked",
+                    path: path.into_iter().map(|h| Hop::new(h.from, h.to, h.basis)).collect(),
+                    ..Default::default()
+                },
+                utilnet::Isolation::Isolated { boundary, consumers, weight } => Isolation {
+                    outcome: "isolated",
+                    boundary: boundary.into_iter().map(str::to_owned).collect(),
+                    consumers: consumers.into_iter().map(str::to_owned).collect(),
+                    weight: Some(weight),
+                    ..Default::default()
+                },
+            })
+        })
+    }
     fn loops(&self, py: Python<'_>) -> Vec<Loop> {
         py.detach(|| {
             self.0
@@ -546,10 +579,12 @@ impl Network {
     fn count_behind(&self, py: Python<'_>, id: &str) -> PyResult<u64> {
         py.detach(|| self.0.count_behind(id)).map_err(error)
     }
-    /// Open questions in review order, optionally restricted to the first limit results.
-    #[pyo3(signature=(limit=None))]
-    fn check(&self, py: Python<'_>, limit: Option<usize>) -> Vec<Question> {
-        py.detach(|| self.0.check_limit(limit.unwrap_or(usize::MAX)).into_iter().map(Question).collect())
+    /// Page through visible questions. Restart at offset zero after edits or answers.
+    #[pyo3(signature=(limit=None, *, offset=0))]
+    fn check(&self, py: Python<'_>, limit: Option<usize>, offset: usize) -> Vec<Question> {
+        py.detach(|| {
+            self.0.check_window(offset, limit.unwrap_or(usize::MAX)).into_iter().map(Question).collect()
+        })
     }
     fn feeders(&self, py: Python<'_>) -> Vec<Feeder> {
         py.detach(|| {
@@ -675,5 +710,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Question>()?;
     m.add_class::<Feeder>()?;
     m.add_class::<Loop>()?;
+    m.add_class::<Isolation>()?;
     m.add_class::<Hop>()
 }

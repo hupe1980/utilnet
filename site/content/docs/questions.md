@@ -4,11 +4,11 @@ description = "Review unresolved connections, missing sources and conflicting fe
 weight = 30
 
 [extra]
-search_title = "Find loose ends and disconnected utility customers"
+search_title = "Review GIS connectivity errors and ambiguous line ends"
 +++
 
 A `Question` identifies an unresolved issue, the elements involved and the
-estimated number of consumers at risk. Its ID is independent of import order. In JSON, `at` is
+combined weight of consumers at risk. Its ID is independent of import order. In JSON, `at` is
 present only when the question has a single location. The origin `{"x":0,"y":0}`
 is a valid location.
 
@@ -29,6 +29,12 @@ Use `net.check_limit(20)` (Python `net.check(limit=20)`) for the first screen.
 It returns up to 20 questions in exactly the order of `check()`. Zero skips the
 check. A positive limit bounds the output. The first call can still inspect the
 whole network. Refresh after an answer because priorities can change.
+
+For the next screen call `net.check_window(20, 20)` in Rust or
+`net.check(20, offset=20)` in Python. Offsets count visible rows from zero.
+A past-end offset returns an empty page. Only returned rows are copied.
+A single row can contain a whole part. Restart at zero when the network or
+its answers change. Use the stable id and saved evidence to revisit a finding.
 
 ## The kinds
 

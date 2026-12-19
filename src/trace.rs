@@ -106,7 +106,7 @@ impl Network {
         Ok(self.index().between(self, a, b))
     }
 
-    fn hops(&self, path: &[usize]) -> Vec<Hop<'_>> {
+    pub(crate) fn hops(&self, path: &[usize]) -> Vec<Hop<'_>> {
         path.windows(2)
             .map(|w| Hop {
                 from: &self.elements[w[0]].id,

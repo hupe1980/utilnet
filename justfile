@@ -6,6 +6,10 @@ default: ci
 # Everything CI gates on, runnable locally.
 ci: test lint wasm deny msrv package site-build python python-sdist postgres
 
+# cargo install --locked cargo-cyclonedx --version 0.5.10
+sbom:
+    bash tools/sbom.sh
+
 # Disposable PostgreSQL reference and competing writers. Requires Docker and OpenSSL.
 postgres:
     bash tools/postgres.sh
@@ -15,6 +19,7 @@ test:
     cargo test
     cargo run --release --example street -- 2000
     cargo run --example check
+    cargo run --example village
     cargo run --release --example score
     cargo run --release --example history -- 100
     cargo test --release --test record

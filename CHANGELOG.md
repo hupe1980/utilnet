@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0 (2026-12-20)
+
+- Preview line isolation in Rust and Python with `isolation`. Identify boundary devices and affected consumers, trace a surviving route or confirm the line was already unfed.
+- Page through review questions with Rust `check_window(offset, limit)` or Python `check(limit, offset=...)`.
+- Include CycloneDX inventories for the Rust core and Python extension.
+
 ## 0.11.0 (2026-12-15)
 
 - Start a fresh store with `Network::record_edits()` in Rust or `net.record_edits()` in Python. The batch includes elements, named candidates and recorded links with attribution and end matches.

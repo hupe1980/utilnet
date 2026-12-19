@@ -6,7 +6,6 @@ rust-version = "1.85"
 description = "Typed Python bindings for utilnet utility network topology and tracing"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/hupe1980/utilnet"
-# PyPI uses the Python README.
 readme = "README.md"
 publish = false
 include = ["/src", "/utilnet/*.py", "/utilnet/*.pyi", "/utilnet/py.typed", "/tests/*.py", "/licenses", "/pyproject.toml", "/README.md"]
@@ -16,7 +15,7 @@ name = "utilnet_python"
 crate-type = ["cdylib"]
 
 [dependencies]
-# abi3: one wheel per platform for every CPython from 3.11.
+# One stable-ABI wheel per target for CPython 3.11 and later.
 pyo3 = { version = "0.30", features = ["abi3-py311"] }
 utilnet = { path = ".." }
 

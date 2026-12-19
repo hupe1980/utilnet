@@ -293,6 +293,28 @@ pub(crate) struct Asked {
     pub(crate) ids: HashMap<String, usize>,
 }
 
+#[cfg(test)]
+thread_local! { static ROW_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[test]
+fn copies_only_visible_rows() {
+    let mut net = Network::new();
+    assert!(net.check_window(42, 0).is_empty());
+    assert!(net.cache.get().is_none());
+    for i in 0..100 {
+        net.add(crate::Element::point(format!("p{i}"), Role::Consumer, "home", crate::Coord::new(0., 0.)))
+            .unwrap();
+    }
+    let page = |net: &Network| {
+        ROW_COPIES.with(|n| n.set(0));
+        assert_eq!(net.check_window(90, 5).len(), 5);
+        assert_eq!(ROW_COPIES.with(|n| n.get()), 5);
+    };
+    page(&net);
+    net.accept("no-source:p0").unwrap();
+    page(&net);
+}
+
 impl Network {
     /// Everything the data leave open and no answer has settled, most consumers in doubt first, then by id.
     ///
@@ -314,19 +336,38 @@ impl Network {
     /// The first `limit` open questions in [Self::check] order. Zero skips graph construction.
     /// Only returned questions are cloned. Accepting a mesh can change the priority of other rows.
     pub fn check_limit(&self, limit: usize) -> Vec<Question> {
+        self.check_window(0, limit)
+    }
+
+    /// Up to `limit` open questions after skipping `offset` visible rows in [Self::check] order.
+    /// Only returned rows are cloned. Restart at zero after edits or answers change the order.
+    /// A zero limit leaves caches cold.
+    pub fn check_window(&self, offset: usize, limit: usize) -> Vec<Question> {
         if limit == 0 {
             return Vec::new();
         }
         let asked = self.asked();
         let open = |k: usize| !self.accepted.contains(&asked.questions[k].id);
-        if self.accepted.is_empty() || asked.meshes.is_empty() {
+        let copy = |k: usize| {
+            #[cfg(test)]
+            ROW_COPIES.with(|n| n.set(n.get() + 1));
+            asked.questions[k].clone()
+        };
+        if offset >= asked.order.len() {
+            return Vec::new();
+        }
+        if self.accepted.is_empty() {
+            return asked.order[offset..].iter().take(limit).copied().map(copy).collect();
+        }
+        if asked.meshes.is_empty() {
             return asked
                 .order
                 .iter()
                 .copied()
                 .filter(|&k| open(k))
+                .skip(offset)
                 .take(limit)
-                .map(|k| asked.questions[k].clone())
+                .map(copy)
                 .collect();
         }
         // Reorder small keys, leaving potentially large lists of members in the cache.
@@ -337,14 +378,24 @@ impl Network {
             .filter(|(k, _)| open(*k))
             .map(|(k, q)| (Reverse(self.impact(asked, k)), &q.id, k))
             .collect();
-        if limit < keys.len() {
-            keys.select_nth_unstable(limit);
-            keys.truncate(limit);
+        if offset >= keys.len() {
+            return Vec::new();
         }
-        keys.sort_unstable();
-        keys.into_iter()
+        // Partition on both boundaries before sorting. A deep page never sorts its prefix.
+        if offset > 0 {
+            keys.select_nth_unstable(offset);
+        }
+        let page = &mut keys[offset..];
+        if limit < page.len() {
+            page.select_nth_unstable(limit);
+        }
+        let len = limit.min(page.len());
+        page[..len].sort_unstable();
+        page[..len]
+            .iter()
+            .copied()
             .map(|(Reverse(consumers), _, k)| {
-                let mut q = asked.questions[k].clone();
+                let mut q = copy(k);
                 q.consumers = consumers;
                 q
             })

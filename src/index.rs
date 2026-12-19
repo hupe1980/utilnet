@@ -297,7 +297,7 @@ impl Index {
     }
 
     /// The nodes of an element: itself, and a cut line's further pieces.
-    fn nodes(&self, i: usize) -> Vec<usize> {
+    pub(crate) fn nodes(&self, i: usize) -> Vec<usize> {
         self.pieces.of.get(&i).cloned().unwrap_or_else(|| vec![i])
     }
 

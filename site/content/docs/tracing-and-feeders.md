@@ -1,10 +1,10 @@
 +++
 title = "Tracing and feeders"
-description = "Trace the shortest path between elements, detect closed rings and bypassed switches, and identify customers affected by outages."
+description = "Trace supply paths, find bypassed switches and preview which valves or switches isolate a line and which customers lose supply."
 weight = 40
 
 [extra]
-search_title = "Trace utility networks, loops, outages and feeders"
+search_title = "Utility network tracing, isolation and feeder analysis"
 +++
 
 ## Open points
@@ -167,3 +167,42 @@ with no source, so nothing goes missing. A feeder is complete when a source feed
 A power-flow solver also needs equipment and load data. Sources at several places raise a question;
 [accept](@/docs/answers.md#a-meshed-part) it if the feeder runs meshed on purpose. Sources at one
 [site](@/docs/connections.md#sites) are one feed.
+
+## Preview isolation
+
+Use `isolation` to test several valves or switches together. It reports which devices isolate the line and which consumers lose their last supply path, without changing device states.
+
+```rust
+use utilnet::{Coord, Element, Isolation, Network, Role};
+
+let mut net = Network::new();
+let p = Coord::new(0., 0.);
+net.add(Element::line("P", "pipe", vec![p, Coord::new(10., 0.)]).recorded_only())?;
+for (s, valve) in [("S1", "A"), ("S2", "B")] {
+    net.add(Element::point(s, Role::Source, "tank", p).recorded_only())?;
+    net.add(Element::point(valve, Role::Device, "valve", p).recorded_only())?;
+    net.link(s, valve)?;
+    net.link(valve, "P")?;
+}
+net.add(Element::point("H", Role::Consumer, "house", p).recorded_only())?;
+net.link("H", "P")?;
+assert_eq!(net.isolation("P", &["B", "A"])?, Isolation::Isolated {
+    boundary: vec!["A", "B"], consumers: vec!["H"], weight: 1
+});
+assert!(matches!(net.isolation("P", &["A"])?, Isolation::Unblocked { .. }));
+assert_eq!(net.sources_of("H")?, ["S1", "S2"]);
+# Ok::<(), utilnet::Error>(())
+```
+
+Supply still reaches the house through either side alone. Adding the two individual outage lists would miss this case.
+
+Pass a closed line and the closed devices you consider eligible. The search starts on every piece and stops at the first controls, sources and existing openings. A through tap cannot interrupt a continuous line. Represent an interrupting valve between separate line ends.
+
+| Outcome | Meaning |
+|---|---|
+| `AlreadyUnfed` | No supply reached the line before the preview |
+| `Unblocked` | A route still reaches a source. The returned path explains each hop |
+| `Isolated` | A second search from all sources verified the joint cut. Inspect the boundary, newly unfed consumers and their total weight |
+
+A dead end can add a redundant device to the boundary. The result cannot establish safe switching or the smallest possible cut.
+Run `cargo run --example village` for the bypass and a home-to-port fibre route through a shared closure.

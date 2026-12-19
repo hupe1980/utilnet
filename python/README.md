@@ -1,6 +1,6 @@
 # utilnet
 
-Trace supply paths, detect closed rings and check outage impact with a typed Python API.
+Build utility networks from GIS data, trace supply paths and preview isolation with a typed Python API.
 Use CPython 3.11 or newer and projected GIS coordinates in metres.
 
 ```sh
@@ -90,6 +90,34 @@ assert store.at(2).named_targets("L", "end") == []
 
 The batch includes elements, named candidates and recorded links. Save reach,
 placements and review decisions separately. Reapply separations before tracing.
+
+## Preview isolation and page through findings
+
+```python
+from utilnet import Element, Network
+
+net = Network()
+net.add(Element.line("P", "pipe", [(0, 0), (10, 0)]).recorded_only())
+for source, valve in [("S1", "A"), ("S2", "B")]:
+    net.add(Element.point(source, "source", "tank", (0, 0)).recorded_only())
+    net.add(Element.point(valve, "device", "valve", (0, 0)).recorded_only())
+    net.link(source, valve)
+    net.link(valve, "P")
+
+preview = net.isolation("P", ["A", "B"])
+assert preview.outcome == "isolated" and preview.boundary == ["A", "B"]
+assert net.isolation("P", ["A"]).outcome == "unblocked"
+assert net.check(20, offset=0)[0].key == "several-sources"
+```
+
+Supply both the closed line and the eligible closed devices. Inspect the
+surviving `path` for an unblocked line, or `consumers` and `weight` for a verified
+joint cut. An initially unsupplied line returns `already-unfed`. The preview
+keeps switch states unchanged. A boundary can include redundant controls.
+Use it for topology review only.
+
+Fetch the next findings with `net.check(20, offset=20)`. Only visible questions
+count toward the offset. Start again at zero after an edit or answer.
 
 [Python examples](https://hupe1980.github.io/utilnet/docs/python/) ·
 [Historical records](https://hupe1980.github.io/utilnet/docs/records/) ·

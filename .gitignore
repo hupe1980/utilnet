@@ -26,3 +26,5 @@ __pycache__/
 /python/.pytest_cache/
 /python/.ruff_cache/
 /python/.mypy_cache/
+
+**/*.cdx.json

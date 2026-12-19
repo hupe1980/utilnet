@@ -133,3 +133,25 @@ def test_record_export() -> None:
     store.apply([Edit.unlink("L", "B")], 1, first)
     restored = store.at(1).basis("L", "B")
     assert restored and restored.field == "destination"
+
+
+def test_isolation() -> None:
+    net = Network()
+    net.add(Element.line("P", "pipe", [(0, 0), (10, 0)]).recorded_only())
+    assert net.isolation("P", []).outcome == "already-unfed"
+    for src, valve in [("S", "A"), ("T", "B")]:
+        net.add(Element.point(src, "source", "pump", (0, 0)).recorded_only())
+        net.add(Element.point(valve, "device", "valve", (0, 0)).recorded_only())
+        net.link(src, valve)
+        net.link("P", valve)
+    net.add(Element.point("H", "consumer", "home", (1, 0), weight=7))
+    net.link("H", "P")
+    preview = net.isolation("P", ["B", "A"])
+    assert preview.outcome == "isolated"
+    assert preview.boundary == ["A", "B"]
+    assert preview.consumers == ["H"] and preview.weight == 7
+    bypass = net.isolation("P", ["A"])
+    assert bypass.outcome == "unblocked" and [h.target for h in bypass.path] == ["B", "T"]
+    assert net.sources_of("H") == ["S", "T"]
+    with pytest.raises(Error):
+        net.isolation("P", ["S"])

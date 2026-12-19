@@ -33,6 +33,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo run --locked --release --example street -- 2000
       - run: cargo run --locked --example check
+      - run: cargo run --locked --example village
       - run: cargo run --locked --release --example score
       - run: cargo run --locked --release --example history -- 100
       - run: cargo test --locked --release --test record

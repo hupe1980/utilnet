@@ -3,10 +3,11 @@
 //! Use projected coordinates in metres. A [survey](Network::survey) measures gaps at line ends.
 //! Set a [reach](Reach) per kind of object and record known connections with [Network::link].
 //! Recorded links take priority over [named references](Network::name_end), then geometry.
-//! Ambiguous ends become [questions](Question) for review.
+//! Page through ambiguous ends with [Network::check_window].
 //!
 //! Trace the result with [Network::path_to_source_with_basis], identify affected customers
-//! with [Network::consumers_behind] or query a historical snapshot with [MemoryStore].
+//! with [Network::consumers_behind] or preview a joint cut with [Network::isolation].
+//! Use [MemoryStore] to trace a historical snapshot.
 //!
 //! ```
 //! use utilnet::{Coord, Element, Network, Reach, Role};
@@ -39,9 +40,10 @@
 //! | Joints | [`Network::link_ends`], [`Network::link_ends_by`], [`Network::end_contacts`] |
 //! | Record | [`Network::link`], [`Network::link_by`] for connections, [`Network::place`] for containment |
 //! | Evaluate | [`Network::score`] compares inferred pairs with independent reference labels |
-//! | Ask | [`Network::check`] or [`Network::check_limit`] for the highest priority questions |
+//! | Ask | [`Network::check`], [`Network::check_limit`], [`Network::check_window`] for pages in priority order |
 //! | Answer | [`Network::accept`], [`Network::separate`], [`Network::set_open`]; saved with [`Network::accepted`] and [`Network::separations`] |
 //! | Trace | [`Network::sources_of`], [`Network::path_to_source`], [`Network::consumers_behind`], [`Network::count_behind`] |
+//! | Preview | [`Network::isolation`] for a boundary, joint loss or surviving supply route |
 //! | Explain | [`Network::basis`], [`Network::path_to_source_with_basis`], [`Network::elements_behind`] |
 //! | History | [`Network::record_edits`], [`Store`], [`MemoryStore`], [`conformance::run`], [`conformance::verify`] |
 //! | Draw | [`Network::schematic`] |
@@ -51,8 +53,7 @@
 //!
 //! # Coordinates and I/O
 //!
-//! Coordinates are metres in a projected system, such as ETRS89 / UTM. The crate reads no files and does no I/O, so it
-//! runs anywhere Rust runs, the browser included.
+//! Coordinates are metres in a projected system, such as ETRS89 / UTM. The core performs no I/O.
 //!
 //! # Feature flags
 //!
@@ -72,6 +73,8 @@ mod connect;
 mod feeder;
 mod geom;
 mod index;
+mod isolation;
+pub use isolation::Isolation;
 mod layout;
 mod rings;
 pub use rings::Loop;
@@ -331,6 +334,10 @@ pub enum Error {
     Shape(String),
     /// Containers hold members; they are not joined.
     NotConnectable(String),
+    /// An isolation target must be a closed line.
+    InvalidTarget(String),
+    /// An isolation control must be a closed device that does not split a continuous line.
+    InvalidControl(String),
     /// An invalid end, target or field for a named connection.
     InvalidReference(String),
     /// A recorded end mapping needs two lines and one or two one-to-one end pairs.
@@ -350,6 +357,10 @@ impl fmt::Display for Error {
             Error::DuplicateId(id) => write!(f, "{}: id given twice", Shown(id)),
             Error::UnknownId(id) => write!(f, "{}: no such element", Shown(id)),
             Error::Shape(id) => write!(f, "{}: shape does not fit the role", Shown(id)),
+            Error::InvalidTarget(id) => write!(f, "{}: expected a closed line", Shown(id)),
+            Error::InvalidControl(id) => {
+                write!(f, "{}: expected a closed device outside a continuous line", Shown(id))
+            }
             Error::NotConnectable(id) => {
                 write!(f, "{}: a container holds members and is not joined", Shown(id))
             }
@@ -815,6 +826,7 @@ mod tests {
     #[test]
     fn local_evidence_follows_edits_without_building_traces() {
         let mut n = Network::new();
+        assert!(n.check_window(usize::MAX, 0).is_empty());
         assert!(n.check_limit(0).is_empty());
         assert!(n.inference.get().is_none() && n.cache.get().is_none());
         n.add(Element::line("L", "line", vec![Coord::new(0., 0.), Coord::new(10., 0.)])).unwrap();

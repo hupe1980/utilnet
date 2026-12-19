@@ -501,6 +501,12 @@ fn limited_review_tracks_visibility_and_mesh_priority() {
         let all = net.check();
         for limit in [0, 1, 2, all.len(), usize::MAX] {
             assert_eq!(net.check_limit(limit), all[..all.len().min(limit)]);
+            for offset in [0, 1, 2, all.len(), usize::MAX] {
+                assert_eq!(
+                    net.check_window(offset, limit),
+                    all[offset.min(all.len())..offset.saturating_add(limit).min(all.len())]
+                );
+            }
         }
     }
     let mut net = meshed(4);

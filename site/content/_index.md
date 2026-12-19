@@ -20,7 +20,7 @@ label = "required dependencies in the Rust core"
 
 [[extra.faq]]
 q = "What is utilnet?"
-a = "utilnet is a Rust library with typed Python bindings for utility network topology. It connects GIS features, checks connectivity and traces electricity, fibre, gas, water and heating networks."
+a = "utilnet is a Rust library for tracing electricity, fibre, gas, water and district heating networks. Python supports editing and tracing."
 
 [[extra.faq]]
 q = "How do I load GIS data?"
@@ -49,6 +49,10 @@ a = "Use loops() for one route per independent cycle. Use bypassed_open_points()
 [[extra.faq]]
 q = "Which customers lose supply if a cable is cut?"
 a = "Use consumers_behind for customers, count_behind for their combined weight and elements_behind for every element that loses supply. Customers with an alternative supply path stay out of the result."
+
+[[extra.faq]]
+q = "Can I preview isolation from two supply directions?"
+a = "Yes. Pass a closed line and eligible devices to isolation(). It identifies the boundary and affected consumers, shows a surviving path or reports that the line was already unfed."
 
 [[extra.faq]]
 q = "Can I trace the network before a correction?"

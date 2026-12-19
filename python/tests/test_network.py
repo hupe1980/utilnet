@@ -81,15 +81,17 @@ def test_typed_review() -> None:
     net = Network()
     net.add(Element.line("L:1", "line", [(0, 0), (10, 0)], length=2))
     for index in reversed(range(9)):
-        net.add(Element.point(f"K{index}", "consumer", "x", (11, 0)))
+        net.add(Element.point(f"K{index}", "consumer", "x", (11, 0), weight=2**32 - 1))
     net.set_reach({"x": 2})
     questions = {q.key: q for q in net.check()}
     assert questions["loose-end"].end == "start"
     assert questions["no-source"].end is None
     short = questions["shorter-than-ends"]
     assert (short.recorded, short.ends) == (2, 10)
-    q = questions["several-candidates"]
+    offset = next(i for i, row in enumerate(net.check()) if row.key == "several-candidates")
+    (q,) = net.check(1, offset=offset)
     assert q.end == "end" and q.reason == "multiple-targets" and q.total == 9
+    assert q.consumers == 8 * (2**32 - 1)
     assert not q.impact_complete and "8 von 9" in q.render("de") and "8 of 9" in q.message
     assert [(h.id, h.near, h.metres) for h in q.candidates] == [
         (f"K{k}", "point", 1.0) for k in range(8)
@@ -148,6 +150,10 @@ def test_review_limit() -> None:
     assert len(net.check(limit=None)) == 2
     with pytest.raises(OverflowError):
         net.check(limit=-1)
+    assert [q.id for q in net.check(offset=1)] == ["no-source:c"]
+    assert not net.check(1, offset=20)
+    with pytest.raises(OverflowError):
+        net.check(offset=-1)
 
 
 def test_score() -> None:

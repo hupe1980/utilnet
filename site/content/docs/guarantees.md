@@ -18,15 +18,19 @@ element insertion order. Apply history edits in their recorded order.
 
 `elements()` follows insertion order. `record_edits()` sorts each group by id without running inference.
 
-The tests shuffle invented networks and compare every answer, text for text. Thousands of generated networks (rings,
-sites, switches on cables, open sources, recorded links) are also built in shuffled orders, changed step by step, and
-compared with plain searches: sources, the way to a source, consumers behind, feeders, part questions and the survey.
+Tests compare shuffled imports and edited networks against independent searches.
+
+The isolation tests enumerate all 1,024 edge subsets of a seven-element fixture in both insertion orders. They compare joint losses against plain searches and actual switch changes. The model cannot determine physical operability.
 
 ## Cost
 
 Work depends on network size and the density of nearby features. Large reaches and
 crowded cells can increase the number of candidate pairs. The eight-item display cap
 limits retained details, while inference still considers all eligible candidates.
+
+For paged review, `cargo run --release --example review_pages -- 150000` measures cold preparation separately from 101 warm reads. Unanswered queues index directly into the stored order. Accepted questions require filtering. Mesh decisions can also require selecting by current exposure across the queue. Only the requested rows are copied.
+
+Isolation performs two iterative traversals over tracing pieces and their links plus ordering of controls, sources and results. Scratch space grows linearly with the graph and request.
 
 | On a street of 484,001 elements (22,000 sections) | Median of three release runs on Apple M4 Pro |
 |---|---|

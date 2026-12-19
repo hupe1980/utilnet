@@ -6,7 +6,9 @@ Install with `cargo add utilnet` or `python -m pip install utilnet`. Coordinates
 
 Use `path(a, b)` for the fewest steps, `path_with_basis` for evidence, `loops()` for independent cycles and `bypassed_open_points()` for openings with alternate routes.
 
-Use `net.record_edits()` to start an empty store with elements, named candidates and recorded links. Restore reach, placements and review decisions separately. Query a snapshot with `store.at(day, version)`.
+Use `net.record_edits()` to start an empty store with elements, named candidates and recorded links. Restore reach, placements, separations and review decisions separately. Query a snapshot with `store.at(day, version)`.
+
+Use `isolation(line, controls)` to check a joint cut without changing switch states. Page through questions with Rust `check_window(offset, limit)` or Python `check(limit, offset=offset)`.
 
 ## Docs
 
@@ -18,9 +20,9 @@ Use `net.record_edits()` to start an empty store with elements, named candidates
 - [Reach settings](https://hupe1980.github.io/utilnet/docs/connections/#reach-settings-in-json) shows how to configure snapping distances, sites and points on lines.
 - [Questions](https://hupe1980.github.io/utilnet/docs/questions/): every kind with its id, consumers in doubt, stated feeders as a second opinion
 - [Answers](https://hupe1980.github.io/utilnet/docs/answers/): link, separate, set open or accept each kind of question; save and replay answers after a re-import
-- [Tracing and feeders](https://hupe1980.github.io/utilnet/docs/tracing-and-feeders/): open points, sources, paths, consumers behind, feeders
+- [Tracing and feeders](https://hupe1980.github.io/utilnet/docs/tracing-and-feeders/): supply paths, isolation boundaries, affected consumers and feeders
 - [Order and cost](https://hupe1980.github.io/utilnet/docs/guarantees/): order independence and measured timings
-- [Security](https://hupe1980.github.io/utilnet/docs/security/): threats and answers
+- [Security](https://hupe1980.github.io/utilnet/docs/security/) covers input limits and private vulnerability reporting.
 - [Glossary](https://hupe1980.github.io/utilnet/docs/glossary/): every term with the words other tools and sectors use for it
 
 ## Optional

@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "utilnet"
 # Maturin resolves the Python README when building a wheel from the sdist.
 dynamic = ["version", "readme"]
-description = "Build utility networks from GIS data, trace supply paths, assess outages and query network history in Python."
+description = "Build utility network topology from GIS data, trace supply paths and preview isolation and outage impact in Python."
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 # Copies of the repository's files (`just python` checks they are identical).
